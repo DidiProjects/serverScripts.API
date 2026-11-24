@@ -1,7 +1,7 @@
 # serverScripts.API
 
 FastAPI + Postgres. É a `scripts-api` da plataforma serverScripts v3 (o plano geral mora no
-repositório serverScripts, em `docs/v3/`). Aqui ficam projetos, arquivos, sessões de IDE, horários,
+repositório serverScripts.INFRA, em `docs/plano/`). Aqui ficam projetos, arquivos, sessões de IDE, horários,
 tranca, inatividade, prioridades, reservas, lotes de IA e auditoria.
 
 Regras gerais (autonomia, commits, testes, comentários) vivem em `~/.claude/`. Aqui só o que é

@@ -16,8 +16,8 @@ devolve o conteúdo de um arquivo.
 
 | Repositório | Papel |
 |---|---|
-| [serverScripts](https://github.com/DidiProjects/serverScripts) | a plataforma: VM, Compose, Slurm, JupyterHub, imagens dos IDEs, `storage-gateway`, camada de saída. O plano geral está em `docs/v3/ARQUITETURA.md` |
-| **serverScripts.API** (este) | a `scripts-api`: FastAPI + Postgres, publicada como imagem e subida pelo Compose do serverScripts |
+| serverScripts.INFRA | a plataforma: VM, Compose, Slurm, JupyterHub, imagens dos IDEs, `storage-gateway`, camada de saída. O plano geral está em `docs/plano/ARQUITETURA.md` |
+| **serverScripts.API** (este) | a `scripts-api`: FastAPI + Postgres, publicada como imagem e subida pelo Compose do serverScripts.INFRA |
 | serverScripts.FRONT | o portal, como micro-frontend carregado pelo trem.FRONT |
 | trem.AUTH | o authentik: login, MFA, pessoas, grupos dos projetos |
 
@@ -53,4 +53,4 @@ TEST_DATABASE_URL=postgresql+asyncpg://... pytest     # suíte completa
 
 Em desenvolvimento, Slurm, JupyterHub, `storage-gateway`, OpenBao e authentik são **dublês**
 (`tests/fakes/`), ligados por `INTEGRATIONS_MODE=fake`. A integração com os serviços reais é
-testada no CI do serverScripts, que sobe a plataforma inteira.
+testada no CI do serverScripts.INFRA, que sobe a plataforma inteira.

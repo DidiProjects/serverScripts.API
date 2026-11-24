@@ -1,7 +1,7 @@
 # serverScripts.API: arquitetura
 
 Proposta de arquitetura da `scripts-api`. O **porquê** de cada decisão de produto está no plano da
-plataforma (`serverScripts/docs/v3/ARQUITETURA.md`, decisões 12.1 a 12.18); aqui está **como** a
+plataforma (`serverScripts.INFRA/docs/plano/ARQUITETURA.md`, decisões 12.1 a 12.18); aqui está **como** a
 API realiza essas decisões.
 
 ---
@@ -395,7 +395,7 @@ Limites de produto (tamanhos, inatividade, antecedência, cotas) não são vari�
 - **CI (GitHub Actions)**: em todo PR para `develop` e `main`: `ruff check`, `ruff format --check`,
   `pytest` com serviço Postgres e `TEST_DATABASE_URL`. Em `main`: build da imagem, tag pelo SHA e
   `latest`, push para `ghcr.io/didiprojects/serverscripts.api` e varredura Trivy.
-- **Deploy:** este repositório não faz deploy. O Compose do serverScripts fixa a tag da imagem no
+- **Deploy:** este repositório não faz deploy. O Compose do serverScripts.INFRA fixa a tag da imagem no
   `.env` e o deploy da plataforma puxa.
-- **Integração real:** o CI do serverScripts sobe a plataforma completa com esta imagem e roda os
+- **Integração real:** o CI do serverScripts.INFRA sobe a plataforma completa com esta imagem e roda os
   testes de ponta a ponta (acesso cruzado, saída, agendamento, inatividade).

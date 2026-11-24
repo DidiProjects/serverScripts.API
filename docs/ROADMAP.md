@@ -1,9 +1,9 @@
 # serverScripts.API: roteiro de desenvolvimento
 
 Cada item é um PR para `develop`, com testes. A coluna **Depende da plataforma** diz o que precisa
-existir no serverScripts para testar com o serviço real; até lá, o dublê basta.
+existir no serverScripts.INFRA para testar com o serviço real; até lá, o dublê basta.
 
-As fases da plataforma estão em `serverScripts/docs/v3/ARQUITETURA.md`, seção 11. A API é a fase 4
+As fases da plataforma estão em `serverScripts.INFRA/docs/plano/ARQUITETURA.md`, seção 11. A API é a fase 4
 de lá, mas pode começar antes, porque roda com dublês.
 
 ---
@@ -49,7 +49,7 @@ de lá, mas pode começar antes, porque roda com dublês.
 |---|---|---|
 | 4.1 | `domain/availability.py` (puro) + `GET /v1/sessions/availability` | tabela de casos: reservas, folga, tranca, blocos de 30 min |
 | 4.2 | agendar com reserva do Slurm (transação + lock + rollback), cancelar | período tomado entre consulta e confirmação → `409 slot_taken` |
-| 4.3 | `start_preparations` 30 min antes; limites semanais e de antecedência | sessão marcada começa no horário com a fila cheia (CI do serverScripts) |
+| 4.3 | `start_preparations` 30 min antes; limites semanais e de antecedência | sessão marcada começa no horário com a fila cheia (CI do serverScripts.INFRA) |
 | 4.4 | `watch_estimates` + e-mail de previsão adiantada | adiantamento ≥ 30 min gera um e-mail, não vários |
 
 ## Fase 5: vida da sessão
@@ -79,7 +79,7 @@ de lá, mas pode começar antes, porque roda com dublês.
 | 7.1 | cliente do OpenBao; chave na criação, entrega ao gateway e ao prólogo | OpenBao | — |
 | 7.2 | encerrar projeto (membro e admin), com `destroy` e chave destruída | — | projeto com sessão agendada recusa |
 | 7.3 | retenção: aviso de 7 dias e encerramento automático | — | relógio injetado avança 30 dias |
-| 7.4 | repositórios vinculados (`git-gateway`) | `git-gateway` (fase 3) | push para repositório não vinculado bloqueado no CI do serverScripts |
+| 7.4 | repositórios vinculados (`git-gateway`) | `git-gateway` (fase 3) | push para repositório não vinculado bloqueado no CI do serverScripts.INFRA |
 
 ## Fase 8: serviços externos e IA
 

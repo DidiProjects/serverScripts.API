@@ -1,6 +1,6 @@
 # serverScripts.API: clientes dos serviços externos
 
-O que cada serviço oferece e o que falta está em `serverScripts/docs/v3/INTEGRACOES.md`. Aqui está
+O que cada serviço oferece e o que falta está em `serverScripts.INFRA/docs/plano/INTEGRACOES.md`. Aqui está
 **como a API implementa cada cliente**.
 
 Padrão para todos:
@@ -54,7 +54,7 @@ contrato confere que os campos usados existem.
 **Autenticação:** `Authorization: token <JUPYTERHUB_API_TOKEN>`, token de serviço com os escopos
 `servers`, `read:users`, `read:servers` e `admin:servers`.
 
-**Contrato com a plataforma:** o `jupyterhub_config.py` do serverScripts precisa ler esses
+**Contrato com a plataforma:** o `jupyterhub_config.py` do serverScripts.INFRA precisa ler esses
 `user_options` e passá-los ao batchspawner (`#SBATCH --cpus-per-task`, `--mem`, `--time`,
 `--reservation`, `--begin`, `--qos`, `--account`). O nome do servidor é o `slug` do projeto.
 
@@ -107,7 +107,7 @@ alcança `kv/projects/*` e `kv/clients/*`.
 
 ## 6. git-gateway (`integrations/git_gateway`)
 
-API própria do serviço do serverScripts:
+API própria do serviço do serverScripts.INFRA:
 
 | Operação | Uso |
 |---|---|
@@ -145,5 +145,5 @@ Nenhum e-mail traz nome de arquivo.
 | `PrologSlurmctld` / `EpilogSlurmctld` | `POST /internal/slurm/events` | HMAC com `INTERNAL_HMAC_KEY_FILE` |
 | `pkg-proxy`, `git-gateway`, `egress-proxy` | `POST /internal/egress/events` | idem |
 
-Os scripts dos ganchos ficam no serverScripts (`deploy/config/slurm/`) e fazem uma única chamada
+Os scripts dos ganchos ficam no serverScripts.INFRA (`deploy/config/slurm/`) e fazem uma única chamada
 `curl` com tempo limite de 2 s, para não atrasar o agendador se a API estiver fora.
