@@ -1,0 +1,291 @@
+# serverScripts.API: contrato HTTP
+
+Proposta do contrato entre a `scripts-api`, o portal (serverScripts.FRONT) e os serviços externos.
+Na implementação, o OpenAPI gerado pelo FastAPI (`/v1/openapi.json`) passa a ser a fonte da
+verdade, e este documento descreve as regras que o OpenAPI não mostra.
+
+Convenções:
+- Prefixo `/v1`. Datas em ISO 8601 com fuso. Tamanhos em bytes; memória em MB.
+- Autenticação: `Authorization: Bearer <token do authentik>` (pessoas e serviços).
+- Listas paginadas: `?cursor=&limit=` (padrão 50, máximo 200); resposta
+  `{ "items": [...], "next_cursor": "..." | null }`.
+- Projeto inexistente **ou** de que a pessoa não é membro: `404` (não confirmar existência).
+- Erros em `application/problem+json`, com `code` estável (seção 7).
+
+---
+
+## 1. Pessoa
+
+### `GET /v1/me`
+
+```json
+{
+  "username": "marina",
+  "display_name": "Marina",
+  "is_admin": false,
+  "projects": [
+    { "slug": "painel-vendas", "name": "Painel de vendas regional", "kind": "team", "members": 4 }
+  ],
+  "limits": {
+    "cpus": [1, 12], "memory_mb": [4096, 49152], "hours": [1, 12],
+    "concurrent_sessions": 2, "weekly_scheduled_hours": 40, "booked_this_week_hours": 6
+  },
+  "fair_share": { "level": "below_average" }
+}
+```
+
+---
+
+## 2. Projetos e arquivos
+
+### `GET /v1/projects/{slug}`
+
+```json
+{
+  "slug": "painel-vendas",
+  "name": "Painel de vendas regional",
+  "kind": "team",
+  "members": [{ "username": "bruno", "display_name": "Bruno" }],
+  "disk": { "used": 1932735283, "quota": 21474836480 },
+  "last_used_at": "2026-11-24T10:12:00-03:00",
+  "expires_at": "2026-12-24T10:12:00-03:00",
+  "class": "normal",
+  "lock": { "session_id": "…", "by": "Bruno", "state": "ready", "until": "2026-11-24T16:00:00-03:00" }
+}
+```
+
+### `DELETE /v1/projects/{slug}`
+
+Encerra o projeto (qualquer membro). Corpo obrigatório `{ "confirm": "<slug>" }`. Recusa com
+`409 project_in_use` se houver sessão aberta, na fila ou agendada. Apaga os arquivos e destrói a
+chave no OpenBao. `202` com o projeto em `closing`; evento `project.closed` ao terminar.
+
+### `GET /v1/projects/{slug}/files?path=dados`
+
+```json
+{
+  "path": "dados",
+  "items": [
+    { "name": "vendas_2025.csv", "type": "file", "size": 432013312, "modified_at": "…", "modified_by": "marina" },
+    { "name": "brutos", "type": "dir", "modified_at": "…", "modified_by": "marina" }
+  ]
+}
+```
+
+Não há rota que devolva o conteúdo de um arquivo.
+
+### Operações de arquivo
+
+| Método e rota | Corpo | Observações |
+|---|---|---|
+| `POST /v1/projects/{slug}/files/folders` | `{ "path": "dados/brutos" }` | cria pasta |
+| `POST /v1/projects/{slug}/files/rename` | `{ "path": "dados/a.csv", "new_name": "b.csv" }` | `409 project_in_use` se outra pessoa estiver em sessão |
+| `POST /v1/projects/{slug}/files/move` | `{ "paths": ["dados/a.csv"], "to": "dados/brutos" }` | idem |
+| `POST /v1/projects/{slug}/files/delete` | `{ "paths": ["dados/a.csv"] }` | idem; pastas apagam o conteúdo |
+
+### Envio (tus 1.0)
+
+| Rota | Uso |
+|---|---|
+| `OPTIONS /v1/projects/{slug}/uploads` | capacidades (`creation`, `termination`, `checksum`) |
+| `POST /v1/projects/{slug}/uploads` | cria o envio. `Upload-Length` e `Upload-Metadata: path <base64>`. Cota checada aqui (`413 quota_exceeded`) |
+| `HEAD /v1/projects/{slug}/uploads/{id}` | quanto já chegou (retomada) |
+| `PATCH /v1/projects/{slug}/uploads/{id}` | envia uma parte (`Upload-Offset`, até 16 MB por parte) |
+| `DELETE /v1/projects/{slug}/uploads/{id}` | desiste |
+
+As partes são gravadas pelo `storage-gateway` como o uid da pessoa, num arquivo temporário dentro
+do projeto, e movidas ao destino no fim, depois de conferir o `sha256`. Evento `upload.completed`.
+
+---
+
+## 3. Pacotes e repositórios
+
+| Rota | Uso |
+|---|---|
+| `GET /v1/package-defaults` | lista padrão de cada IDE (definida pelo admin) |
+| `GET /v1/projects/{slug}/packages` | lista do projeto por runtime (`r`, `python`, `node`), ou o padrão se não houver |
+| `PUT /v1/projects/{slug}/packages/{runtime}` | substitui a lista do projeto (`{ "packages": ["data.table", "fable@0.4.1"] }`) |
+| `GET /v1/projects/{slug}/repos` | repositórios vinculados |
+| `POST /v1/projects/{slug}/repos` | vincula (`{ "url": "https://github.com/org/repo", "mode": "read_write" }`); o `git-gateway` confere o acesso |
+| `DELETE /v1/projects/{slug}/repos/{id}` | desvincula |
+
+---
+
+## 4. Sessões
+
+### `GET /v1/sessions/availability`
+
+`?project=painel-vendas&cpus=4&memory_mb=16384&hours=4&from=2026-11-25&days=7`
+
+```json
+{
+  "asap": { "expected_start": "2026-11-24T14:00:00-03:00", "reason": "reservation" },
+  "windows": [
+    { "start": "2026-11-24T14:00:00-03:00", "end": "2026-11-24T20:00:00-03:00" },
+    { "start": "2026-11-25T08:00:00-03:00", "end": "2026-11-25T23:30:00-03:00" }
+  ],
+  "slot_minutes": 30
+}
+```
+
+`windows` traz as faixas em que **um início** é possível (a sessão inteira cabe a partir dele).
+`asap` é a previsão para "assim que possível".
+
+### `POST /v1/sessions`
+
+```json
+{
+  "project": "painel-vendas",
+  "ide": "rstudio",
+  "cpus": 4,
+  "memory_mb": 16384,
+  "hours": 4,
+  "mode": "scheduled",
+  "start": "2026-11-25T08:00:00-03:00",
+  "packages": { "r": ["data.table", "fable", "ggplot2"] }
+}
+```
+
+- `mode`: `scheduled` (exige `start`, garantido) ou `asap`.
+- `packages`: opcional; se ausente, usa a lista do projeto.
+- `201` com a sessão. Erros: `409 slot_taken`, `409 project_locked`, `422 limit_exceeded`,
+  `422 weekly_hours_exceeded`, `422 too_many_sessions`.
+
+### Sessão (resposta)
+
+```json
+{
+  "id": "4b0c…",
+  "project": { "slug": "painel-vendas", "name": "Painel de vendas regional" },
+  "owner": "marina",
+  "ide": "rstudio",
+  "cpus": 4, "memory_mb": 16384, "hours": 4,
+  "mode": "asap",
+  "state": "queued",
+  "queue": { "position": 2, "expected_start": "…", "reason": "resources" },
+  "preparation": { "state": "done", "installed": 23, "failed": [] },
+  "starts_at": null,
+  "ends_at": null,
+  "open_url": null,
+  "idle": null
+}
+```
+
+Com `state = ready`: `open_url` (link do JupyterHub para "Voltar ao IDE"), `ends_at` e
+`idle: { "minutes": 12, "warn_at": 20, "end_at": 30 }` quando houver contagem.
+
+### Demais rotas
+
+| Rota | Uso |
+|---|---|
+| `GET /v1/sessions?state=active` | minhas sessões (ativas, na fila, agendadas) |
+| `GET /v1/sessions?state=past` | histórico, com `usage: { "max_memory_mb": 2150, "avg_cpus": 1.6 }` e `oversized: true` quando pediu bem mais que usou |
+| `GET /v1/sessions/{id}` | detalhe |
+| `GET /v1/sessions/{id}/progress` | SSE do progresso de subida (repasse do JupyterHub) |
+| `POST /v1/sessions/{id}/extend` | `{ "hours": 1 }`. `409 cannot_extend` se colidir com reserva ou agendamento, `422 limit_exceeded` acima de 12 h |
+| `POST /v1/sessions/{id}/end` | encerra a própria sessão (`403` se for de outra pessoa) |
+| `POST /v1/sessions/{id}/cancel` | desiste de uma sessão agendada ou na fila |
+| `POST /v1/sessions/{id}/resize` | só na fila: troca CPUs e memória (ex.: "pedir 4 CPUs · 16 GB" para começar antes) |
+| `GET /v1/sessions/{id}/preparation-log` | log da preparação de pacotes (só nomes de pacotes e mensagens do instalador, sem dados) |
+
+---
+
+## 5. Serviços externos
+
+| Rota | Uso |
+|---|---|
+| `GET /v1/reservations` | reservas do serviço (admin vê todas) |
+| `POST /v1/reservations` | `{ "start", "end", "cpus", "memory_mb" }`. Valida cota, antecedência, duração, conflito com reservas e sessões marcadas, folga mínima. `409 reservation_conflict`, `422 quota_exceeded` |
+| `DELETE /v1/reservations/{id}` | cancela |
+| `POST /v1/llm/batches` | `{ "items": [{ "id": "…", "prompt": "…" }], "max_ai_minutes": 30, "callback_url": "…" }` |
+| `GET /v1/llm/batches/{id}` | estado, itens processados, interrupções |
+| `GET /v1/llm/batches/{id}/results` | respostas por item |
+
+Webhooks opcionais para serviços (`callback_url`): `batch.finished`, `reservation.started`,
+assinados com `X-Signature: sha256=<HMAC>`.
+
+---
+
+## 6. Eventos ao vivo (SSE)
+
+`GET /v1/events` (pessoas e admin). Formato:
+
+```
+id: 18342
+event: session.queued
+data: {"session_id":"4b0c…","project":"painel-vendas","position":2,"expected_start":"…"}
+```
+
+| Evento | Quem recebe | Dados |
+|---|---|---|
+| `session.preparing` | membros do projeto | `installed`, `total` |
+| `session.queued` | membros do projeto | `position`, `expected_start`, `reason` |
+| `session.estimate_changed` | membros do projeto | `expected_start`, `previous`, `earlier: bool` |
+| `session.starting`, `session.ready` | membros do projeto | `open_url` (só para a dona) |
+| `session.ending` | dona | `minutes_left` (30 ou 5) |
+| `session.idle_warning` | dona | `end_at` |
+| `session.ended` | membros do projeto | `reason` |
+| `project.locked`, `project.unlocked` | membros do projeto | `by`, `until` |
+| `upload.completed` | membros do projeto | `path`, `size` |
+| `project.closed` | membros do projeto | — |
+| `reservation.started`, `reservation.ended` | todos | `cpus`, `until` (sem dizer de quem) |
+| `admin.queue_changed`, `admin.egress_alert` | admin | metadados |
+
+---
+
+## 7. Códigos de erro
+
+| `code` | Status | Quando |
+|---|---|---|
+| `not_found` | 404 | recurso inexistente ou projeto de que a pessoa não é membro |
+| `forbidden` | 403 | ação sobre sessão de outra pessoa; rota de admin sem papel ou sem MFA |
+| `project_locked` | 409 | já há sessão no projeto no período pedido |
+| `project_in_use` | 409 | renomear, mover, apagar ou encerrar projeto durante sessão de outra pessoa |
+| `slot_taken` | 409 | o período deixou de estar livre entre a consulta e a confirmação |
+| `cannot_extend` | 409 | mais tempo colide com reserva ou agendamento |
+| `reservation_conflict` | 409 | reserva de serviço colide |
+| `limit_exceeded` | 422 | CPUs, memória ou duração fora dos limites |
+| `weekly_hours_exceeded` | 422 | passaria das horas agendadas na semana |
+| `too_many_sessions` | 422 | passaria do limite de sessões simultâneas |
+| `quota_exceeded` | 413 / 422 | cota de disco do projeto ou cota do serviço |
+| `invalid_path` | 422 | nome ou caminho inválido |
+| `server_paused` | 503 | admin pausou novas sessões; a sessão fica na fila |
+
+---
+
+## 8. Admin (`/v1/admin`, só metadados)
+
+Exige o grupo de admin **e** MFA no token. Nenhuma resposta traz nome, caminho ou conteúdo de
+arquivo.
+
+| Rota | Uso |
+|---|---|
+| `GET /admin/server` | ocupação por classe, saúde, linha do tempo do dia |
+| `POST /admin/server/pause`, `/resume` | pausar ou liberar novas sessões (drena o nó) |
+| `GET /admin/queue` | fila completa: sessões, lotes, reservas, com pessoa, projeto, classe, recursos, estado |
+| `POST /admin/sessions/{id}/end` | encerra qualquer sessão |
+| `POST /admin/sessions/{id}/extend` | mais tempo |
+| `POST /admin/jobs/{id}/class` | muda a classe |
+| `GET/PUT /admin/settings` | limites, inatividade, antecedência, folga, alerta de saída, janela da IA |
+| `GET/PUT /admin/classes` | classes e quanto cada uma pode ocupar |
+| `GET /admin/projects` | projetos: membros, espaço, cota, último uso, expiração, classe |
+| `PUT /admin/projects/{slug}` | cota, classe `alta` com data de volta, estender retenção |
+| `DELETE /admin/projects/{slug}` | encerra o projeto |
+| `GET/PUT /admin/package-defaults` | listas padrão por IDE |
+| `GET /admin/images` | versões das imagens dos IDEs |
+| `GET/PUT /admin/egress/domains` | domínios liberados e modo |
+| `GET /admin/clients`, `PUT /admin/clients/{id}` | serviços externos: classe, cotas, avisos |
+| `GET /admin/llm/batches` | lotes de IA |
+| `GET /admin/audit` | auditoria (alvos de arquivo como contagem, tamanho e hash) |
+| `GET /admin/egress/events` | saídas e bloqueios por sessão (destino, bytes) |
+
+---
+
+## 9. Rotas internas
+
+Só na rede interna do Compose, com `X-Internal-Signature`.
+
+| Rota | Quem chama | Corpo |
+|---|---|---|
+| `POST /internal/slurm/events` | `PrologSlurmctld` / `EpilogSlurmctld` | `{ "job_id", "event": "start" \| "end", "state", "exit_code" }` |
+| `POST /internal/egress/events` | `pkg-proxy`, `git-gateway`, `egress-proxy` | lote de registros: sessão, destino, método, bytes, decisão |
