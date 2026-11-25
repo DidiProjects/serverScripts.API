@@ -42,8 +42,8 @@ token inválido, `GET /slurm/v0.0.45/ping/` responde **HTTP 200** e o controlado
 respondendo no corpo. O cliente confere `errors` (e, no ping, `responding`) em toda resposta.
 
 **Reservas guardam núcleos, não memória.** Medido no serverScripts.INFRA (PR 1.6): uma reserva
-pedida com `tres: cpu, mem` é criada só com `cpu`, e outro job pode ocupar a memória que a sessão
-reservada vai precisar. Decisão pendente sobre como garantir a memória das sessões agendadas.
+pedida com `tres: cpu, mem` é criada só com `cpu`. Por isso a memória vem presa aos núcleos (plano,
+decisão 12.22): o cliente nunca manda memória ao Slurm nem ao hub, só núcleos.
 
 **Versão da API:** o caminho `v0.0.45` fica numa constante. A cada atualização do Slurm na
 plataforma, o `openapi.json` novo vai para `tests/contracts/slurm-openapi.json`, e o teste de
@@ -55,7 +55,7 @@ contrato confere que os campos usados existem.
 
 | Operação | Chamada |
 |---|---|
-| `start(user, server, options)` | `POST /hub/api/users/{user}/servers/{server}` com `user_options`: `ide`, `cpus`, `memory_mb`, `hours`, `reservation`, `begin`, `project` |
+| `start(user, server, options)` | `POST /hub/api/users/{user}/servers/{server}` com `user_options`: `ide`, `cpus`, `hours`, `reservation`, `begin`, `project` |
 | `progress(user, server)` | `GET /hub/api/users/{user}/servers/{server}/progress` (stream) |
 | `status(user)` | `GET /hub/api/users/{user}`: `ready`, `pending`, `url`, `last_activity` por servidor |
 | `stop(user, server)` | `DELETE /hub/api/users/{user}/servers/{server}` |

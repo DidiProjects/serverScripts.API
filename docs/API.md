@@ -27,7 +27,7 @@ Convenções:
     { "slug": "painel-vendas", "name": "Painel de vendas regional", "kind": "team", "members": 4 }
   ],
   "limits": {
-    "cpus": [1, 8], "memory_mb": [4096, 24576], "hours": [1, 12],
+    "cpus": [1, 8], "memory_mb_per_cpu": 2457, "hours": [1, 12],
     "concurrent_sessions": 2, "weekly_scheduled_hours": 40, "booked_this_week_hours": 6
   },
   "fair_share": { "level": "below_average" }
@@ -115,7 +115,7 @@ do projeto, e movidas ao destino no fim, depois de conferir o `sha256`. Evento `
 
 ### `GET /v1/sessions/availability`
 
-`?project=painel-vendas&cpus=4&memory_mb=16384&hours=4&from=2026-11-25&days=7`
+`?project=painel-vendas&cpus=4&hours=4&from=2026-11-25&days=7`
 
 ```json
 {
@@ -138,7 +138,6 @@ do projeto, e movidas ao destino no fim, depois de conferir o `sha256`. Evento `
   "project": "painel-vendas",
   "ide": "rstudio",
   "cpus": 4,
-  "memory_mb": 16384,
   "hours": 4,
   "mode": "scheduled",
   "start": "2026-11-25T08:00:00-03:00",
@@ -146,6 +145,8 @@ do projeto, e movidas ao destino no fim, depois de conferir o `sha256`. Evento `
 }
 ```
 
+- Não há campo de memória: cada núcleo traz `limits.memory_mb_per_cpu` (plano, decisão 12.22), e a
+  resposta mostra o total em `memory_mb`.
 - `mode`: `scheduled` (exige `start`, garantido) ou `asap`.
 - `packages`: opcional; se ausente, usa a lista do projeto.
 - `201` com a sessão. Erros: `409 slot_taken`, `409 project_locked`, `422 limit_exceeded`,
@@ -159,7 +160,7 @@ do projeto, e movidas ao destino no fim, depois de conferir o `sha256`. Evento `
   "project": { "slug": "painel-vendas", "name": "Painel de vendas regional" },
   "owner": "marina",
   "ide": "rstudio",
-  "cpus": 4, "memory_mb": 16384, "hours": 4,
+  "cpus": 4, "memory_mb": 9828, "hours": 4,
   "mode": "asap",
   "state": "queued",
   "queue": { "position": 2, "expected_start": "…", "reason": "resources" },
@@ -185,7 +186,7 @@ Com `state = ready`: `open_url` (link do JupyterHub para "Voltar ao IDE"), `ends
 | `POST /v1/sessions/{id}/extend` | `{ "hours": 1 }`. `409 cannot_extend` se colidir com reserva ou agendamento, `422 limit_exceeded` acima de 12 h |
 | `POST /v1/sessions/{id}/end` | encerra a própria sessão (`403` se for de outra pessoa) |
 | `POST /v1/sessions/{id}/cancel` | desiste de uma sessão agendada ou na fila |
-| `POST /v1/sessions/{id}/resize` | só na fila: troca CPUs e memória (ex.: "pedir 4 CPUs · 16 GB" para começar antes) |
+| `POST /v1/sessions/{id}/resize` | só na fila: troca o número de núcleos (ex.: "pedir 2 núcleos para começar antes") |
 | `GET /v1/sessions/{id}/preparation-log` | log da preparação de pacotes (só nomes de pacotes e mensagens do instalador, sem dados) |
 
 ---
@@ -195,7 +196,7 @@ Com `state = ready`: `open_url` (link do JupyterHub para "Voltar ao IDE"), `ends
 | Rota | Uso |
 |---|---|
 | `GET /v1/reservations` | reservas do serviço (admin vê todas) |
-| `POST /v1/reservations` | `{ "start", "end", "cpus", "memory_mb" }`. Valida cota, antecedência, duração, conflito com reservas e sessões marcadas, folga mínima. `409 reservation_conflict`, `422 quota_exceeded` |
+| `POST /v1/reservations` | `{ "start", "end", "cpus" }` (a memória vem com os núcleos). Valida cota, antecedência, duração, conflito com reservas e sessões marcadas, folga mínima. `409 reservation_conflict`, `422 quota_exceeded` |
 | `DELETE /v1/reservations/{id}` | cancela |
 | `POST /v1/llm/batches` | `{ "items": [{ "id": "…", "prompt": "…" }], "max_ai_minutes": 30, "callback_url": "…" }` |
 | `GET /v1/llm/batches/{id}` | estado, itens processados, interrupções |
@@ -244,7 +245,7 @@ data: {"session_id":"4b0c…","project":"painel-vendas","position":2,"expected_s
 | `slot_taken` | 409 | o período deixou de estar livre entre a consulta e a confirmação |
 | `cannot_extend` | 409 | mais tempo colide com reserva ou agendamento |
 | `reservation_conflict` | 409 | reserva de serviço colide |
-| `limit_exceeded` | 422 | CPUs, memória ou duração fora dos limites |
+| `limit_exceeded` | 422 | núcleos ou duração fora dos limites |
 | `weekly_hours_exceeded` | 422 | passaria das horas agendadas na semana |
 | `too_many_sessions` | 422 | passaria do limite de sessões simultâneas |
 | `quota_exceeded` | 413 / 422 | cota de disco do projeto ou cota do serviço |
