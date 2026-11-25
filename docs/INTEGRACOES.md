@@ -1,0 +1,149 @@
+# serverScripts.API: clientes dos serviços externos
+
+O que cada serviço oferece e o que falta está em `serverScripts.INFRA/docs/plano/INTEGRACOES.md`. Aqui está
+**como a API implementa cada cliente**.
+
+Padrão para todos:
+- um `Protocol` em `app/integrations/<serviço>/port.py` com só as operações que a API usa;
+- a implementação real (`client.py`), com `httpx.AsyncClient`, timeouts explícitos e
+  nova tentativa só em operações idempotentes;
+- o dublê (`tests/fakes/<serviço>.py`), com estado em memória, usado nos testes e em
+  `INTEGRATIONS_MODE=fake`;
+- nenhum cliente registra corpo de requisição ou resposta em log.
+
+---
+
+## 1. Slurm (`integrations/slurm`)
+
+| Operação do port | Chamada real |
+|---|---|
+| `submit(job, as_user)` | `POST /slurm/v0.0.45/job/submit` |
+| `get_job(id, as_user)` | `GET /slurm/v0.0.45/job/{id}` |
+| `list_jobs(since)` | `GET /slurm/v0.0.45/jobs/?update_time=` (operador) |
+| `update_job(id, time_limit / qos / hold)` | `POST /slurm/v0.0.45/job/{id}` |
+| `cancel(id, as_user)` | `DELETE /slurm/v0.0.45/job/{id}` |
+| `create_reservation(name, users / accounts, start, end, tres)` | `POST /slurm/v0.0.45/reservation` |
+| `delete_reservation(name)` | `DELETE /slurm/v0.0.45/reservation/{name}` |
+| `list_reservations()` | `GET /slurm/v0.0.45/reservations/` |
+| `node_capacity()` | `GET /slurm/v0.0.45/nodes/` |
+| `set_node_state(drain / resume)` | `POST /slurm/v0.0.45/node/{name}` |
+| `job_usage(id)` | `GET /slurmdb/v0.0.45/job/{id}` |
+| `cpu_sample(id)` | CLI `sstat --json -j <id>` com `SLURM_JWT` (não há equivalente na REST) |
+| `qos_get / qos_set` | `GET/POST /slurmdb/v0.0.45/qos/` |
+| `ensure_account(project / client)` | `POST /slurmdb/v0.0.45/accounts/`, `/associations/` |
+
+**Autenticação:** cabeçalhos `X-SLURM-USER-NAME` e `X-SLURM-USER-TOKEN`; o token é um JWT HS256
+assinado com a chave de `SLURM_JWT_KEY_FILE`, `sun` = username, `exp` = agora + 60 s. Gerado a cada
+chamada em `integrations/slurm/jwt.py`.
+
+**Versão da API:** o caminho `v0.0.45` fica numa constante. A cada atualização do Slurm na
+plataforma, o `openapi.json` novo vai para `tests/contracts/slurm-openapi.json`, e o teste de
+contrato confere que os campos usados existem.
+
+---
+
+## 2. JupyterHub (`integrations/jupyterhub`)
+
+| Operação | Chamada |
+|---|---|
+| `start(user, server, options)` | `POST /hub/api/users/{user}/servers/{server}` com `user_options`: `ide`, `cpus`, `memory_mb`, `hours`, `reservation`, `begin`, `project` |
+| `progress(user, server)` | `GET /hub/api/users/{user}/servers/{server}/progress` (stream) |
+| `status(user)` | `GET /hub/api/users/{user}`: `ready`, `pending`, `url`, `last_activity` por servidor |
+| `stop(user, server)` | `DELETE /hub/api/users/{user}/servers/{server}` |
+
+**Autenticação:** `Authorization: token <JUPYTERHUB_API_TOKEN>`, token de serviço com os escopos
+`servers`, `read:users`, `read:servers` e `admin:servers`.
+
+**Contrato com a plataforma:** o `jupyterhub_config.py` do serverScripts.INFRA precisa ler esses
+`user_options` e passá-los ao batchspawner (`#SBATCH --cpus-per-task`, `--mem`, `--time`,
+`--reservation`, `--begin`, `--qos`, `--account`). O nome do servidor é o `slug` do projeto.
+
+---
+
+## 3. storage-gateway (`integrations/storage_gateway`)
+
+HTTP sobre socket unix (`httpx.AsyncHTTPTransport(uds=...)`). Cada chamada diz **como quem** agir
+(`uid`, `gid`, grupos) e **em qual projeto**; o gateway confere que o uid é membro do grupo do
+projeto antes de qualquer coisa.
+
+| Operação | Observação |
+|---|---|
+| `list(project, path, as_person)` | nome, tipo, tamanho, data, uid de quem alterou |
+| `mkdir`, `rename`, `move`, `delete` | como a pessoa |
+| `upload_open(project, tmp_id, length)`, `upload_append(tmp_id, offset, bytes)`, `upload_commit(tmp_id, dest, sha256)`, `upload_abort` | arquivo temporário dentro do projeto |
+| `usage(project)` | bytes usados |
+| `destroy(project)` | apaga tudo, sem listar (encerramento de projeto) |
+
+Não há `read`. Abrir e fechar a pasta gocryptfs é feito pelo próprio gateway, que pede a chave à
+API (que a busca no OpenBao) só pelo tempo da operação.
+
+---
+
+## 4. authentik (`integrations/authentik`)
+
+| Operação | Uso |
+|---|---|
+| validação de tokens | JWKS em cache (`core/auth.py`), sem chamar o authentik a cada requisição |
+| `group_members(slug)` | `GET /api/v3/core/groups/?name=exec:proj:<slug>` com membros, para `sync_members` |
+| `user(username)` | nome e e-mail para notificações |
+
+Token de API **só leitura**. Criar grupos e gerir membros é feito no authentik pelo admin.
+
+---
+
+## 5. OpenBao (`integrations/openbao`)
+
+| Operação | Uso |
+|---|---|
+| `project_key_create(slug)` | na criação do projeto |
+| `project_key_get(slug)` | entregue ao gateway e ao prólogo da sessão, nunca registrada |
+| `project_key_destroy(slug)` | encerramento de projeto |
+| `secret_get(path)` | segredos de callbacks de serviços |
+
+Autenticação por AppRole (`OPENBAO_ROLE_ID` + `OPENBAO_SECRET_ID_FILE`), com política que só
+alcança `kv/projects/*` e `kv/clients/*`.
+
+---
+
+## 6. git-gateway (`integrations/git_gateway`)
+
+API própria do serviço do serverScripts.INFRA:
+
+| Operação | Uso |
+|---|---|
+| `link(project, url, mode)` | confere se a credencial da plataforma alcança o repositório; registra o vínculo |
+| `unlink(project, url)` | |
+| `limits()` | tamanho máximo de push e extensões recusadas, para mostrar no front |
+
+Os registros de `pull` e `push` chegam por `POST /internal/egress/events`.
+
+---
+
+## 7. SMTP (`integrations/smtp`)
+
+`aiosmtplib`, com modelos de e-mail em `app/templates/email/` (texto e HTML), em português.
+
+| Modelo | Quando |
+|---|---|
+| `session_ready` | sessão pronta |
+| `estimate_earlier` | previsão adiantou ≥ 30 min |
+| `session_ending` | 30 min para o fim |
+| `idle_warning` | 20 min ociosa |
+| `session_ended` | terminou, com o motivo |
+| `prep_failed` | pacotes que falharam |
+| `retention_warning` | 7 dias para o encerramento do projeto |
+| `project_closed` | projeto encerrado e por quem |
+
+Nenhum e-mail traz nome de arquivo.
+
+---
+
+## 8. Ganchos e registros que chegam à API
+
+| Origem | Rota | Assinatura |
+|---|---|---|
+| `PrologSlurmctld` / `EpilogSlurmctld` | `POST /internal/slurm/events` | HMAC com `INTERNAL_HMAC_KEY_FILE` |
+| `pkg-proxy`, `git-gateway`, `egress-proxy` | `POST /internal/egress/events` | idem |
+
+Os scripts dos ganchos ficam no serverScripts.INFRA (`deploy/config/slurm/`) e fazem uma única chamada
+`curl` com tempo limite de 2 s, para não atrasar o agendador se a API estiver fora.
