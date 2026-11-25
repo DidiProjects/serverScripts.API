@@ -38,18 +38,21 @@ authentik) · httpx · pytest com Postgres real · ruff · imagem Docker publica
 
 É a mesma base da trem.API, para quem já mantém uma manter a outra sem reaprender.
 
-## Desenvolvimento (quando houver código)
+## Desenvolvimento
 
 ```bash
 python -m venv .venv && . .venv/bin/activate
 pip install -r requirements-dev.txt
-docker compose -f compose.dev.yml up -d db          # Postgres local
-cp .env.example .env                                  # ajustar valores locais
-alembic upgrade head
+docker compose -f compose.dev.yml up -d db          # Postgres local em 127.0.0.1:5433
 uvicorn app.main:app --reload --port 8010             # API
-python -m app.worker                                  # processos de fundo
-TEST_DATABASE_URL=postgresql+asyncpg://... pytest     # suíte completa
+ruff check . && ruff format --check .                 # lint
+TEST_DATABASE_URL=postgresql+asyncpg://scripts:dev@localhost:5433/scripts pytest   # suíte completa
 ```
+
+A imagem de produção também sobe localmente: `docker compose -f compose.dev.yml --profile api up -d --build`
+(API em `127.0.0.1:8010`).
+
+Chegam nos próximos PRs da fase 0: `.env.example`, `alembic upgrade head` e `python -m app.worker`.
 
 Em desenvolvimento, Slurm, JupyterHub, `storage-gateway`, OpenBao e authentik são **dublês**
 (`tests/fakes/`), ligados por `INTEGRATIONS_MODE=fake`. A integração com os serviços reais é
