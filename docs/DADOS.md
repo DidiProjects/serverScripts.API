@@ -28,7 +28,7 @@ CREATE TABLE people (
     last_seen_at  TIMESTAMPTZ
 );
 
--- Projeto = grupo exec:proj:<slug> no authentik
+-- Projeto = grupo exec-proj-<slug> no authentik
 CREATE TABLE projects (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     slug            TEXT UNIQUE NOT NULL CHECK (slug ~ '^[a-z0-9][a-z0-9-]{1,62}$'),

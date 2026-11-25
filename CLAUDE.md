@@ -16,7 +16,7 @@ regra **deste** repositório.
 - **Auditoria e logs não guardam nomes de arquivo.** Caminhos viram `sha256` do caminho
   (`path_hash`) mais tamanho. Nomes de arquivo podem ser sigilosos.
 - **Projetos não têm dono.** Todo membro tem o mesmo poder; ser membro é estar no grupo
-  `exec:proj:<slug>` do authentik. Só o admin encerra a sessão de outra pessoa.
+  `exec-proj-<slug>` do authentik. Só o admin encerra a sessão de outra pessoa.
 - **Uma sessão por projeto.** A garantia é a *exclusion constraint* do banco, não um `if` no
   código.
 - **Toda chamada ao Slurm é feita como a pessoa da requisição** (JWT do Slurm gerado por chamada).

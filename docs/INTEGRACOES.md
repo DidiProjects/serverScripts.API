@@ -34,7 +34,16 @@ Padrão para todos:
 
 **Autenticação:** cabeçalhos `X-SLURM-USER-NAME` e `X-SLURM-USER-TOKEN`; o token é um JWT HS256
 assinado com a chave de `SLURM_JWT_KEY_FILE`, `sun` = username, `exp` = agora + 60 s. Gerado a cada
-chamada em `integrations/slurm/jwt.py`.
+chamada em `integrations/slurm/jwt.py`. As chamadas "(operador)" e as reservas usam o usuário
+`scripts-api` da fila (AdminLevel=Operator, sem poder submeter jobs; serverScripts.INFRA PR 1.6).
+
+**Sucesso se julga pelo corpo, não pelo status.** Medido no serverScripts.INFRA (PR 1.4): com um
+token inválido, `GET /slurm/v0.0.45/ping/` responde **HTTP 200** e o controlador aparece como não
+respondendo no corpo. O cliente confere `errors` (e, no ping, `responding`) em toda resposta.
+
+**Reservas guardam núcleos, não memória.** Medido no serverScripts.INFRA (PR 1.6): uma reserva
+pedida com `tres: cpu, mem` é criada só com `cpu`, e outro job pode ocupar a memória que a sessão
+reservada vai precisar. Decisão pendente sobre como garantir a memória das sessões agendadas.
 
 **Versão da API:** o caminho `v0.0.45` fica numa constante. A cada atualização do Slurm na
 plataforma, o `openapi.json` novo vai para `tests/contracts/slurm-openapi.json`, e o teste de
@@ -84,7 +93,7 @@ API (que a busca no OpenBao) só pelo tempo da operação.
 | Operação | Uso |
 |---|---|
 | validação de tokens | JWKS em cache (`core/auth.py`), sem chamar o authentik a cada requisição |
-| `group_members(slug)` | `GET /api/v3/core/groups/?name=exec:proj:<slug>` com membros, para `sync_members` |
+| `group_members(slug)` | `GET /api/v3/core/groups/?name=exec-proj-<slug>` com membros, para `sync_members` |
 | `user(username)` | nome e e-mail para notificações |
 
 Token de API **só leitura**. Criar grupos e gerir membros é feito no authentik pelo admin.
