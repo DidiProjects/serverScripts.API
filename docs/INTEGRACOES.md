@@ -34,7 +34,16 @@ Padrão para todos:
 
 **Autenticação:** cabeçalhos `X-SLURM-USER-NAME` e `X-SLURM-USER-TOKEN`; o token é um JWT HS256
 assinado com a chave de `SLURM_JWT_KEY_FILE`, `sun` = username, `exp` = agora + 60 s. Gerado a cada
-chamada em `integrations/slurm/jwt.py`.
+chamada em `integrations/slurm/jwt.py`. As chamadas "(operador)" e as reservas usam o usuário
+`scripts-api` da fila (AdminLevel=Operator, sem poder submeter jobs; serverScripts.INFRA PR 1.6).
+
+**Sucesso se julga pelo corpo, não pelo status.** Medido no serverScripts.INFRA (PR 1.4): com um
+token inválido, `GET /slurm/v0.0.45/ping/` responde **HTTP 200** e o controlador aparece como não
+respondendo no corpo. O cliente confere `errors` (e, no ping, `responding`) em toda resposta.
+
+**Reservas guardam núcleos, não memória.** Medido no serverScripts.INFRA (PR 1.6): uma reserva
+pedida com `tres: cpu, mem` é criada só com `cpu`. Por isso a memória vem presa aos núcleos (plano,
+decisão 12.22): o cliente nunca manda memória ao Slurm nem ao hub, só núcleos.
 
 **Versão da API:** o caminho `v0.0.45` fica numa constante. A cada atualização do Slurm na
 plataforma, o `openapi.json` novo vai para `tests/contracts/slurm-openapi.json`, e o teste de
@@ -46,7 +55,7 @@ contrato confere que os campos usados existem.
 
 | Operação | Chamada |
 |---|---|
-| `start(user, server, options)` | `POST /hub/api/users/{user}/servers/{server}` com `user_options`: `ide`, `cpus`, `memory_mb`, `hours`, `reservation`, `begin`, `project` |
+| `start(user, server, options)` | `POST /hub/api/users/{user}/servers/{server}` com `user_options`: `ide`, `cpus`, `hours`, `reservation`, `begin`, `project` |
 | `progress(user, server)` | `GET /hub/api/users/{user}/servers/{server}/progress` (stream) |
 | `status(user)` | `GET /hub/api/users/{user}`: `ready`, `pending`, `url`, `last_activity` por servidor |
 | `stop(user, server)` | `DELETE /hub/api/users/{user}/servers/{server}` |
@@ -84,7 +93,7 @@ API (que a busca no OpenBao) só pelo tempo da operação.
 | Operação | Uso |
 |---|---|
 | validação de tokens | JWKS em cache (`core/auth.py`), sem chamar o authentik a cada requisição |
-| `group_members(slug)` | `GET /api/v3/core/groups/?name=exec:proj:<slug>` com membros, para `sync_members` |
+| `group_members(slug)` | `GET /api/v3/core/groups/?name=exec-proj-<slug>` com membros, para `sync_members` |
 | `user(username)` | nome e e-mail para notificações |
 
 Token de API **só leitura**. Criar grupos e gerir membros é feito no authentik pelo admin.

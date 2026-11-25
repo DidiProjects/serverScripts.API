@@ -155,7 +155,7 @@ precisam com `Depends(require_member(project))`, `Depends(require_admin)` ou
 
 - A conta é achada pelo `preferred_username`; uid e gid vêm do LDAP (o mesmo que o `sssd` usa) e
   ficam em `people` (docs/DADOS.md).
-- **Membro de um projeto** = estar no grupo `exec:proj:<slug>` no authentik. A cada requisição, os
+- **Membro de um projeto** = estar no grupo `exec-proj-<slug>` no authentik. A cada requisição, os
   grupos do token dizem os projetos da pessoa; o worker também sincroniza `project_members` a cada
   poucos minutos pela API do authentik, para e-mails e auditoria.
 - Todos os membros têm o mesmo poder (decisão 12.14).
@@ -226,7 +226,7 @@ ganchos aceleram; a reconciliação garante.
 | `watch_estimates` | 1 min | atualiza `expected_start` das sessões `queued`; adiantou ≥ 30 min → e-mail e evento |
 | `idle_check` | 1 min | inatividade: sem navegador (`last_activity` do hub) **e** CPU parada (seção 8.3); aviso aos 20 min, encerra aos 30 |
 | `end_warnings` | 1 min | avisos de 30 e 5 min antes do fim |
-| `sync_members` | 5 min | membros dos grupos `exec:proj:*` no authentik → `project_members` |
+| `sync_members` | 5 min | membros dos grupos `exec-proj-*` no authentik → `project_members` |
 | `ingest_egress` | contínuo | consome os registros da camada de saída; alerta de volume (seção 9) |
 | `retention` | diária, 03:00 | aviso de 7 dias; encerramento de projetos expirados (arquivos + chave no OpenBao) |
 | `usage_report` | ao fim de cada sessão | uso real (`slurmdbd`) gravado em `sessions` para o "pediu 16 GB, usou 2" |
@@ -253,14 +253,15 @@ Lista de eventos e formato: docs/API.md, seção 6.
 
 ### 8.1 Períodos livres
 
-Entrada: projeto, CPUs, memória, duração, janela de busca (até 14 dias). Saída: lista de inícios
+Entrada: projeto, núcleos, duração, janela de busca (até 14 dias). A memória não entra na conta:
+ela vem com os núcleos (decisão 12.22). Saída: lista de inícios
 possíveis, em blocos de 30 min.
 
 1. A linha do tempo da janela é dividida em blocos de 30 min.
 2. Para cada bloco, a capacidade disponível para agendamento é:
    `capacidade do nó − reservas existentes (serviços, outras sessões marcadas, janela da IA se for
    garantida) − folga sempre livre (4 CPUs, 16 GB)`.
-3. Um início é possível se **todos** os blocos da duração têm CPUs e memória suficientes **e** o
+3. Um início é possível se **todos** os blocos da duração têm núcleos suficientes **e** o
    projeto não está trancado em nenhum deles.
 4. O resultado é agrupado em faixas para o front ("hoje das 14h às 18h, amanhã a partir das 8h").
 

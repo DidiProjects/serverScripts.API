@@ -28,7 +28,7 @@ CREATE TABLE people (
     last_seen_at  TIMESTAMPTZ
 );
 
--- Projeto = grupo exec:proj:<slug> no authentik
+-- Projeto = grupo exec-proj-<slug> no authentik
 CREATE TABLE projects (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     slug            TEXT UNIQUE NOT NULL CHECK (slug ~ '^[a-z0-9][a-z0-9-]{1,62}$'),
@@ -85,7 +85,7 @@ CREATE TABLE sessions (
     person_id         UUID NOT NULL REFERENCES people(id),
     ide               TEXT NOT NULL CHECK (ide IN ('rstudio', 'jupyter', 'vscode')),
     cpus              SMALLINT NOT NULL CHECK (cpus > 0),
-    memory_mb         INTEGER NOT NULL CHECK (memory_mb > 0),
+    memory_mb         INTEGER NOT NULL CHECK (memory_mb > 0),  -- cpus × fatia por núcleo no pedido (12.22)
     hours             NUMERIC(4,1) NOT NULL CHECK (hours > 0),
     mode              TEXT NOT NULL CHECK (mode IN ('scheduled', 'asap')),
     state             TEXT NOT NULL CHECK (state IN ('scheduled', 'preparing', 'queued', 'starting',
@@ -237,22 +237,23 @@ CREATE TABLE events_outbox (
 
 ## 4. Configuração inicial (seed)
 
-`admin_settings` com os limites da decisão 12.15 do plano:
+`admin_settings` com os limites da decisão 12.15 do plano, ajustados à VM inicial de 16 vCPUs e
+40 GB (decisão 12.20):
 
 | Chave | Valor |
 |---|---|
-| `session.cpus` | `[1, 12]`, padrão 2 |
-| `session.memory_mb` | `[4096, 49152]`, padrão 8192 |
+| `session.cpus` | `[1, 8]`, padrão 2 |
+| `session.memory_mb_per_cpu` | lido da plataforma (`NODE_MEMORY_MB / NODE_CPUS`, hoje 2457); não editável aqui (decisão 12.22) |
 | `session.hours` | `[1, 12]`, padrão 4 |
 | `session.extend_step_hours` | 1 |
 | `session.max_concurrent_per_person` | 2 |
 | `schedule.weekly_hours_per_person` | 40 |
 | `schedule.lead_minutes` | `[30, 20160]` (30 min a 14 dias) |
 | `schedule.slot_minutes` | 30 |
-| `schedule.asap_slack` | `{ "cpus": 4, "memory_mb": 16384 }` |
+| `schedule.asap_slack` | `{ "cpus": 2 }` |
 | `idle.warn_minutes`, `idle.end_minutes` | 20, 30 |
 | `idle.cpu_threshold` | 0.05 |
-| `prep.limits` | `{ "cpus": 2, "memory_mb": 4096, "minutes": 30 }` |
+| `prep.limits` | `{ "cpus": 2, "minutes": 30 }` |
 | `estimate.notify_earlier_minutes` | 30 |
 | `project.default_quota_bytes` | 20 GB |
 | `retention.days`, `retention.warn_days` | 30, 7 |
