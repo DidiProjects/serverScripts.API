@@ -27,7 +27,7 @@ Convenções:
     { "slug": "painel-vendas", "name": "Painel de vendas regional", "kind": "team", "members": 4 }
   ],
   "limits": {
-    "cpus": [1, 12], "memory_mb": [4096, 49152], "hours": [1, 12],
+    "cpus": [1, 8], "memory_mb": [4096, 24576], "hours": [1, 12],
     "concurrent_sessions": 2, "weekly_scheduled_hours": 40, "booked_this_week_hours": 6
   },
   "fair_share": { "level": "below_average" }

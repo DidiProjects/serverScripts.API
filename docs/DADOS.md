@@ -237,19 +237,20 @@ CREATE TABLE events_outbox (
 
 ## 4. Configuração inicial (seed)
 
-`admin_settings` com os limites da decisão 12.15 do plano:
+`admin_settings` com os limites da decisão 12.15 do plano, ajustados à VM inicial de 16 vCPUs e
+40 GB (decisão 12.20):
 
 | Chave | Valor |
 |---|---|
-| `session.cpus` | `[1, 12]`, padrão 2 |
-| `session.memory_mb` | `[4096, 49152]`, padrão 8192 |
+| `session.cpus` | `[1, 8]`, padrão 2 |
+| `session.memory_mb` | `[4096, 24576]`, padrão 8192 |
 | `session.hours` | `[1, 12]`, padrão 4 |
 | `session.extend_step_hours` | 1 |
 | `session.max_concurrent_per_person` | 2 |
 | `schedule.weekly_hours_per_person` | 40 |
 | `schedule.lead_minutes` | `[30, 20160]` (30 min a 14 dias) |
 | `schedule.slot_minutes` | 30 |
-| `schedule.asap_slack` | `{ "cpus": 4, "memory_mb": 16384 }` |
+| `schedule.asap_slack` | `{ "cpus": 2, "memory_mb": 8192 }` |
 | `idle.warn_minutes`, `idle.end_minutes` | 20, 30 |
 | `idle.cpu_threshold` | 0.05 |
 | `prep.limits` | `{ "cpus": 2, "memory_mb": 4096, "minutes": 30 }` |
