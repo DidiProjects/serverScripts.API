@@ -1,0 +1,32 @@
+# Local development only. In production the INFRA Compose runs scripts-db, scripts-api and
+# scripts-worker with secrets and internal networks.
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: scripts
+      POSTGRES_PASSWORD: dev
+      POSTGRES_DB: scripts
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U scripts -d scripts"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build: .
+    ports:
+      - "127.0.0.1:8010:8000"
+    environment:
+      DATABASE_URL: postgresql+asyncpg://scripts:dev@db:5432/scripts
+    depends_on:
+      db:
+        condition: service_healthy
+    profiles: [api]
+
+volumes:
+  db:
