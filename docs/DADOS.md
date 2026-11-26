@@ -63,7 +63,7 @@ CREATE TABLE package_lists (
     id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     project_id  UUID REFERENCES projects(id) ON DELETE CASCADE,
     runtime     TEXT NOT NULL CHECK (runtime IN ('r', 'python', 'node')),
-    packages    JSONB NOT NULL,                   -- ["data.table", "fable@0.4.1"]
+    packages    JSONB NOT NULL,                   -- ["data.table", "fable"]; versão só em python e node
     updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_by  UUID REFERENCES people(id),
     UNIQUE NULLS NOT DISTINCT (project_id, runtime)
