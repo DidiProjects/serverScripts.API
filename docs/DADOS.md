@@ -173,7 +173,7 @@ CREATE TABLE admin_settings (
 CREATE TABLE egress_events (
     id          BIGSERIAL PRIMARY KEY,
     at          TIMESTAMPTZ NOT NULL,
-    session_id  UUID REFERENCES sessions(id),
+    session_id  UUID REFERENCES sessions(id),     -- pelo job_id do registro; nulo nos espelhos
     source      TEXT NOT NULL CHECK (source IN ('pkg', 'git', 'proxy')),
     destination TEXT NOT NULL,                    -- domínio ou repositório
     method      TEXT,
@@ -181,7 +181,7 @@ CREATE TABLE egress_events (
     bytes_in    BIGINT NOT NULL DEFAULT 0,
     files       INTEGER,                          -- git push: quantidade de arquivos
     decision    TEXT NOT NULL CHECK (decision IN ('allowed', 'blocked')),
-    block_reason TEXT
+    block_reason TEXT                             -- 'method', 'denied', 'auth' (camada de saída)
 );
 CREATE INDEX egress_events_session_day ON egress_events (session_id, at);
 

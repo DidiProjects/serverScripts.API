@@ -154,7 +154,7 @@ Nenhum e-mail traz nome de arquivo.
 | Origem | Rota | Assinatura |
 |---|---|---|
 | `PrologSlurmctld` / `EpilogSlurmctld` | `POST /internal/slurm/events` | HMAC com `INTERNAL_HMAC_KEY_FILE` |
-| `pkg-proxy`, `git-gateway`, `egress-proxy` | `POST /internal/egress/events` | idem |
+| `egress-log` (por `pkg-proxy` e `egress-proxy`), `git-gateway` | `POST /internal/egress/events` | idem |
 
 Os scripts dos ganchos ficam no serverScripts.INFRA (`deploy/config/slurm/`) e fazem uma única chamada
 `curl` com tempo limite de 2 s, para não atrasar o agendador se a API estiver fora.
