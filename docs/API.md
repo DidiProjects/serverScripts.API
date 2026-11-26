@@ -149,6 +149,9 @@ do projeto, e movidas ao destino no fim, depois de conferir o `sha256`. Evento `
   resposta mostra o total em `memory_mb`.
 - `mode`: `scheduled` (exige `start`, garantido) ou `asap`.
 - `packages`: opcional; se ausente, usa a lista do projeto.
+- Não há campo de internet: vem do projeto (`internet_access`, só o admin muda; plano, decisão
+  12.24). A resposta mostra `internet`, e o portal avisa antes de abrir uma sessão com internet.
+  Pacotes funcionam sempre, pelos espelhos internos.
 - `201` com a sessão. Erros: `409 slot_taken`, `409 project_locked`, `422 limit_exceeded`,
   `422 weekly_hours_exceeded`, `422 too_many_sessions`.
 
@@ -161,6 +164,7 @@ do projeto, e movidas ao destino no fim, depois de conferir o `sha256`. Evento `
   "owner": "marina",
   "ide": "rstudio",
   "cpus": 4, "memory_mb": 9828, "hours": 4,
+  "internet": false,
   "mode": "asap",
   "state": "queued",
   "queue": { "position": 2, "expected_start": "…", "reason": "resources" },
@@ -269,12 +273,11 @@ arquivo.
 | `POST /admin/jobs/{id}/class` | muda a classe |
 | `GET/PUT /admin/settings` | limites, inatividade, antecedência, folga, alerta de saída, janela da IA |
 | `GET/PUT /admin/classes` | classes e quanto cada uma pode ocupar |
-| `GET /admin/projects` | projetos: membros, espaço, cota, último uso, expiração, classe |
-| `PUT /admin/projects/{slug}` | cota, classe `alta` com data de volta, estender retenção |
+| `GET /admin/projects` | projetos: membros, espaço, cota, último uso, expiração, classe, internet |
+| `PUT /admin/projects/{slug}` | cota, classe `alta` com data de volta, estender retenção, `internet_access` (plano, decisão 12.24; auditado) |
 | `DELETE /admin/projects/{slug}` | encerra o projeto |
 | `GET/PUT /admin/package-defaults` | listas padrão por IDE |
 | `GET /admin/images` | versões das imagens dos IDEs |
-| `GET/PUT /admin/egress/domains` | domínios liberados e modo |
 | `GET /admin/clients`, `PUT /admin/clients/{id}` | serviços externos: classe, cotas, avisos |
 | `GET /admin/llm/batches` | lotes de IA |
 | `GET /admin/audit` | auditoria (alvos de arquivo como contagem, tamanho e hash) |
