@@ -38,6 +38,8 @@ CREATE TABLE projects (
     class           TEXT NOT NULL DEFAULT 'normal' CHECK (class IN ('alta', 'normal')),
     class_until     TIMESTAMPTZ,                  -- volta a normal depois disso
     quota_bytes     BIGINT NOT NULL DEFAULT 21474836480,
+    -- Internet livre nas sessões (plano, decisão 12.24): só o admin muda, com auditoria.
+    internet_access BOOLEAN NOT NULL DEFAULT false,
     used_bytes      BIGINT NOT NULL DEFAULT 0,    -- atualizado pelo gateway
     last_used_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
     expires_at      TIMESTAMPTZ NOT NULL,         -- last_used_at + 30 dias (ou estendido)
@@ -165,15 +167,6 @@ CREATE TABLE admin_settings (
     value       JSONB NOT NULL,
     updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_by  UUID REFERENCES people(id)
-);
-
--- Domínios liberados no egress-proxy
-CREATE TABLE egress_domains (
-    domain      TEXT PRIMARY KEY,
-    mode        TEXT NOT NULL CHECK (mode IN ('read_only', 'full')),
-    reason      TEXT,
-    created_by  UUID REFERENCES people(id),
-    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 -- Saídas da camada de saída (sem nomes de arquivo)

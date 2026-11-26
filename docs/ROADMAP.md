@@ -69,7 +69,7 @@ de lá, mas pode começar antes, porque roda com dublês.
 | 6.1 | servidor, fila completa, pausar/liberar, encerrar e estender qualquer sessão, mudar classe | teste que percorre os esquemas de `/v1/admin/*` e não acha campo de arquivo |
 | 6.2 | configurações, classes, janela da IA (reserva recorrente) | — |
 | 6.3 | projetos: cota, classe alta com data, estender retenção, encerrar | — |
-| 6.4 | listas padrão de pacotes, imagens, domínios liberados | — |
+| 6.4 | listas padrão de pacotes, imagens, internet por projeto (`internet_access`, auditado) | só o admin muda |
 | 6.5 | auditoria e saída (`/internal/egress/events`, alerta de volume) | alerta acima de 50 MB/dia |
 
 ## Fase 7: ciclo de vida do projeto

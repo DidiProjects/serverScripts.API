@@ -55,7 +55,7 @@ contrato confere que os campos usados existem.
 
 | Operação | Chamada |
 |---|---|
-| `start(user, server, options)` | `POST /hub/api/users/{user}/servers/{server}` com `user_options`: `ide`, `cpus`, `hours`, `reservation`, `begin`, `project` |
+| `start(user, server, options)` | `POST /hub/api/users/{user}/servers/{server}` com `user_options`: `ide`, `cpus`, `hours`, `qos`, `account`, `reservation`, `begin`, `internet` (o projeto é o nome do servidor) |
 | `progress(user, server)` | `GET /hub/api/users/{user}/servers/{server}/progress` (stream) |
 | `status(user)` | `GET /hub/api/users/{user}`: `ready`, `pending`, `url`, `last_activity` por servidor |
 | `stop(user, server)` | `DELETE /hub/api/users/{user}/servers/{server}` |
@@ -64,8 +64,10 @@ contrato confere que os campos usados existem.
 `servers`, `read:users`, `read:servers` e `admin:servers`.
 
 **Contrato com a plataforma:** o `jupyterhub_config.py` do serverScripts.INFRA precisa ler esses
-`user_options` e passá-los ao batchspawner (`#SBATCH --cpus-per-task`, `--mem`, `--time`,
-`--reservation`, `--begin`, `--qos`, `--account`). O nome do servidor é o `slug` do projeto.
+`user_options` e passá-los ao batchspawner (`#SBATCH --cpus-per-task`, `--time`, `--reservation`,
+`--begin`, `--qos`, `--account`; a memória vem dos núcleos). O nome do servidor é o `slug` do
+projeto. `internet: true` marca o job para o firewall do nó abrir o `egress-proxy` só para ele
+(plano, decisão 12.24); a API só envia `true` para projeto com `internet_access`.
 
 ---
 

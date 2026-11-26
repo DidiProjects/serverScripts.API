@@ -67,7 +67,7 @@ app/
 │   │   │       ├── queue.py     # fila completa, classe, +tempo, encerrar
 │   │   │       ├── limits.py    # classes, limites, janela da IA
 │   │   │       ├── projects.py  # cotas, retenção, classe alta, encerrar
-│   │   │       ├── software.py  # listas padrão, imagens, domínios, repositórios
+│   │   │       ├── software.py  # listas padrão, imagens, repositórios
 │   │   │       ├── clients.py   # serviços externos
 │   │   │       └── audit.py     # auditoria e saída
 │   │   ├── internal/
