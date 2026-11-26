@@ -284,9 +284,10 @@ arquivo.
 
 ## 9. Rotas internas
 
-Só na rede interna do Compose, com `X-Internal-Signature`.
+Só na rede interna do Compose, com `X-Internal-Signature: sha256=<hex>` (HMAC-SHA256 do corpo
+cru, chave `internal_hmac.key` em hexadecimal).
 
 | Rota | Quem chama | Corpo |
 |---|---|---|
-| `POST /internal/slurm/events` | `PrologSlurmctld` / `EpilogSlurmctld` | `{ "job_id", "event": "start" \| "end", "state", "exit_code" }` |
+| `POST /internal/slurm/events` | `PrologSlurmctld` / `EpilogSlurmctld` | `{ "job_id", "event": "start" \| "end", "state", "exit_code" }`. No `start`, `state` = `"RUNNING"` e `exit_code` = `null`; no `end`, `state` = `null` (o Slurm não dá o estado final ao `EpilogSlurmctld`: vem da reconciliação) e `exit_code` = `"<saída>:<sinal>"` |
 | `POST /internal/egress/events` | `pkg-proxy`, `git-gateway`, `egress-proxy` | lote de registros: sessão, destino, método, bytes, decisão |
