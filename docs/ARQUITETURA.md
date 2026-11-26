@@ -225,7 +225,7 @@ ganchos aceleram; a reconciliação garante.
 | `start_preparations` | 1 min | sessões `scheduled` que começam em ≤ 30 min: submete a preparação |
 | `watch_estimates` | 1 min | atualiza `expected_start` das sessões `queued`; adiantou ≥ 30 min → e-mail e evento |
 | `idle_check` | 1 min | inatividade: sem navegador (`last_activity` do hub) **e** CPU parada (seção 8.3); aviso aos 20 min, encerra aos 30 |
-| `end_warnings` | 1 min | avisos de 30 e 5 min antes do fim |
+| `end_warnings` | 1 min | avisos de 30 e 5 min antes do fim (e-mail e evento; no IDE, o próprio job avisa) |
 | `sync_members` | 5 min | membros dos grupos `exec-proj-*` no authentik → `project_members` |
 | `ingest_egress` | contínuo | consome os registros da camada de saída; alerta de volume (seção 9) |
 | `retention` | diária, 03:00 | aviso de 7 dias; encerramento de projetos expirados (arquivos + chave no OpenBao) |
@@ -290,6 +290,12 @@ Uma sessão `ready` está **ociosa** num minuto quando:
 Minutos ociosos seguidos ≥ 20: aviso (e-mail + evento + aviso no IDE). ≥ 30: encerra com
 `end_reason = idle`. Qualquer minuto não ocioso zera a contagem. Os limiares vêm de
 `admin_settings`.
+
+O aviso no IDE (decisão 12.23 do plano) passa pelo job: com o JWT do operador, a API grava no
+comentário do job `exec-idle:<epoch do encerramento>` (`POST /slurm/v0.0.45/job/{id}` com
+`{"comment": ...}`) e o apaga (`""`) quando a contagem zera. O job da sessão lê o comentário e
+mostra o aviso no IDE. Os avisos de 30 e 5 minutos antes do fim não precisam da API dentro do
+IDE: o job lê o próprio fim no Slurm (a tarefa `end_warnings` cuida só do e-mail e do evento).
 
 ### 8.4 Tranca
 
