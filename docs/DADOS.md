@@ -90,6 +90,7 @@ CREATE TABLE sessions (
     memory_mb         INTEGER NOT NULL CHECK (memory_mb > 0),  -- cpus × fatia por núcleo no pedido (12.22)
     hours             NUMERIC(4,1) NOT NULL CHECK (hours > 0),
     mode              TEXT NOT NULL CHECK (mode IN ('scheduled', 'asap')),
+    internet          BOOLEAN NOT NULL DEFAULT false, -- o que o projeto permitia no pedido (12.24)
     state             TEXT NOT NULL CHECK (state IN ('scheduled', 'preparing', 'queued', 'starting',
                                                      'ready', 'ending', 'ended', 'cancelled')),
     period            TSTZRANGE NOT NULL,         -- reservado (marcado) ou previsto (asap)
@@ -111,12 +112,15 @@ CREATE TABLE sessions (
     usage_max_mem_mb  INTEGER,                    -- do slurmdbd, no fim
     usage_avg_cpus    NUMERIC(5,2),
     created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CHECK (state <> 'ended' OR ended_at IS NOT NULL),
+    CHECK ((state = 'ended') = (end_reason IS NOT NULL)),
     -- Tranca: uma sessão viva por projeto em qualquer instante (decisão 12.12)
-    EXCLUDE USING gist (project_id WITH =, period WITH &&)
+    CONSTRAINT sessions_project_lock EXCLUDE USING gist (project_id WITH =, period WITH &&)
         WHERE (state NOT IN ('ended', 'cancelled'))
 );
 CREATE INDEX sessions_person_active ON sessions (person_id) WHERE state NOT IN ('ended', 'cancelled');
 CREATE INDEX sessions_state ON sessions (state);
+CREATE UNIQUE INDEX sessions_slurm_job ON sessions (slurm_job_id) WHERE slurm_job_id IS NOT NULL;
 
 -- Serviços externos
 CREATE TABLE clients (
