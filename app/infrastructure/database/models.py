@@ -123,3 +123,16 @@ class SessionRow(Base):
     usage_max_mem_mb: Mapped[int | None]
     usage_avg_cpus: Mapped[Decimal | None] = mapped_column(Numeric(5, 2))
     created_at: Mapped[datetime] = mapped_column(server_default="now()")
+
+
+class PackageListRow(Base):
+    __tablename__ = "package_lists"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default="gen_random_uuid()"
+    )
+    project_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("projects.id"))
+    runtime: Mapped[str]
+    packages: Mapped[Any] = mapped_column(JSONB)
+    updated_at: Mapped[datetime] = mapped_column(server_default="now()")
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("people.id"))
