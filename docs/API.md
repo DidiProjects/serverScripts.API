@@ -255,6 +255,12 @@ data: {"session_id":"4b0c…","project":"painel-vendas","position":2,"expected_s
 | `quota_exceeded` | 413 / 422 | cota de disco do projeto ou cota do serviço |
 | `invalid_path` | 422 | nome ou caminho inválido |
 | `server_paused` | 503 | admin pausou novas sessões; a sessão fica na fila |
+| `unauthorized` | 401 | sem token ou token inválido |
+| `invalid_request` | 422 | corpo ou parâmetro fora do esquema; `fields` diz onde e o tipo do erro, nunca o valor enviado |
+| `method_not_allowed`, `payload_too_large` | 405, 413 | |
+| `internal_error` | 500 | falha inesperada: só o `request_id`, para cruzar com o log |
+
+Todo corpo de erro traz `request_id`.
 
 ---
 

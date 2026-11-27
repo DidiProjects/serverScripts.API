@@ -356,22 +356,25 @@ Lista de códigos em docs/API.md, seção 7.
 | `AUTHENTIK_ISSUER` | `https://auth.didilv93.com/application/o/serverscripts/` | tokens das pessoas |
 | `SCRIPTS_AUDIENCE` | `serverscripts` | `aud` esperado |
 | `SERVICES_ISSUER`, `SCRIPTS_SERVICES_AUDIENCE` | | tokens de serviços externos |
-| `AUTHENTIK_API_URL`, `AUTHENTIK_API_TOKEN` | | grupos dos projetos (só leitura) |
+| `AUTHENTIK_API_URL`, `AUTHENTIK_API_TOKEN_FILE` | | grupos dos projetos (só leitura) |
 | `ADMIN_GROUP` | `serverscripts:admin` | quem é admin |
 | `SLURMRESTD_URL` | `http://slurmrestd:6820` | Slurm |
-| `SLURM_JWT_KEY_FILE` | `/run/secrets/slurm_jwt` | assinar o JWT do Slurm |
-| `SLURM_OPERATOR_USER` | `scripts-operator` | tarefas e admin |
-| `JUPYTERHUB_API_URL`, `JUPYTERHUB_API_TOKEN` | `http://jupyterhub:8081/hub/api` | sessões |
+| `SLURM_JWT_KEY_FILE` | `/run/secrets/jwt_key` | assinar o JWT do Slurm |
+| `SLURM_OPERATOR_USER` | `scripts-api` | tarefas e admin |
+| `JUPYTERHUB_API_URL`, `JUPYTERHUB_API_TOKEN_FILE` | `http://jupyterhub:8081/hub/api` | sessões |
 | `JUPYTERHUB_PUBLIC_URL` | `https://exec.didilv93.com:8443/` | link "Voltar ao IDE" |
 | `STORAGE_GATEWAY_SOCKET` | `/run/storage-gateway/gw.sock` | arquivos |
 | `OPENBAO_ADDR`, `OPENBAO_ROLE_ID`, `OPENBAO_SECRET_ID_FILE` | | chaves dos projetos |
-| `GIT_GATEWAY_URL`, `GIT_GATEWAY_TOKEN_FILE` | | repositórios vinculados |
+| `GIT_GATEWAY_URL`, `GIT_GATEWAY_TOKEN_FILE` | `http://git-gateway:8083` | repositórios vinculados |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD_FILE`, `MAIL_FROM` | | e-mail |
 | `INTERNAL_HMAC_KEY_FILE` | | ganchos do Slurm e camada de saída |
 | `CORS_ORIGINS` | `https://web.didilv93.com` | origem do shell (trem.FRONT) |
 | `EGRESS_ALERT_BYTES` | `52428800` | alerta de saída (50 MB) |
 | `INTEGRATIONS_MODE` | `real` ou `fake` | dublês em desenvolvimento |
 | `LOG_LEVEL` | `INFO` | |
+
+Segredos chegam só como caminho (`*_FILE`, *Docker secrets*), lidos no uso; nunca o valor no
+ambiente (`app/core/config.py`).
 
 Limites de produto (tamanhos, inatividade, antecedência, cotas) não são variáveis: ficam em
 `admin_settings` no banco e são editados pela tela de admin.
@@ -381,7 +384,11 @@ Limites de produto (tamanhos, inatividade, antecedência, cotas) não são vari�
 ## 12. Observabilidade
 
 - Logs JSON em stdout, com `request_id`, `principal` (username ou client), rota, status e duração.
-  Sem corpo, sem caminhos de arquivo.
+  Sem corpo, sem query string e sem caminhos: a rota é o modelo (`/v1/projects/{slug}/files/{path:path}`),
+  nunca o caminho pedido (`app/api/middleware/access_log.py`). Erro inesperado registra só o tipo da
+  exceção, nunca o texto.
+- `X-Request-ID`: o do cliente, se for um token simples (8 a 64 de `[A-Za-z0-9._-]`), senão um novo;
+  volta na resposta, em toda linha de log e em todo corpo de erro.
 - `GET /healthz` (processo vivo) e `GET /readyz` (banco, `slurmrestd`, JupyterHub e gateway
   respondendo).
 - Métricas Prometheus opcionais em `/metrics` (rede interna): sessões por estado, tempo na fila,
