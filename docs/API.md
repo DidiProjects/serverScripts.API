@@ -43,6 +43,8 @@ Convenções:
 
 ### `GET /v1/projects/{slug}`
 
+Só membros (`404` para os outros). `lock` é `null` até as sessões (fase 3).
+
 ```json
 {
   "slug": "painel-vendas",
