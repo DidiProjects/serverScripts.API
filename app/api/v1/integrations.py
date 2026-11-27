@@ -9,6 +9,8 @@ from app.integrations.jupyterhub.port import Hub
 from app.integrations.prep_status import PrepStatus, PrepStatusFiles
 from app.integrations.slurm.client import SlurmClient
 from app.integrations.slurm.port import Slurm
+from app.integrations.storage_gateway.client import StorageGatewayClient
+from app.integrations.storage_gateway.port import StorageGateway
 
 
 @lru_cache
@@ -27,3 +29,8 @@ def get_slurm() -> Slurm:
 @lru_cache
 def get_prep_status() -> PrepStatus:
     return PrepStatusFiles(get_settings().PREP_LOGS_DIR)
+
+
+@lru_cache
+def get_storage_gateway() -> StorageGateway:
+    return StorageGatewayClient(get_settings().STORAGE_GATEWAY_SOCKET)

@@ -27,3 +27,9 @@ class PeopleRepository:
 
     async def by_username(self, username: str) -> PersonRow | None:
         return await self.db.scalar(select(PersonRow).where(PersonRow.username == username))
+
+    async def usernames_by_uid(self, uids: set[int]) -> dict[int, str]:
+        if not uids:
+            return {}
+        rows = await self.db.execute(select(PersonRow.uid, PersonRow.username).where(PersonRow.uid.in_(uids)))
+        return dict(rows.tuples().all())
