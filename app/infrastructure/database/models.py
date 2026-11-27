@@ -3,15 +3,16 @@ schema's source; these only read and write it."""
 
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Any, ClassVar
 
-from sqlalchemy import BigInteger, ForeignKey, Text
+from sqlalchemy import BigInteger, DateTime, ForeignKey, Text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
 class Base(DeclarativeBase):
-    pass
+    # Every timestamp of the schema is TIMESTAMPTZ.
+    type_annotation_map: ClassVar = {datetime: DateTime(timezone=True)}
 
 
 class PersonRow(Base):
