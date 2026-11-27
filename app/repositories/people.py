@@ -1,5 +1,6 @@
 import uuid
 
+from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -23,3 +24,6 @@ class PeopleRepository:
             set_={"username": username, "display_name": display_name, "email": email, "gid": gid},
         ).returning(PersonRow.id)
         return (await self.db.execute(statement)).scalar_one()
+
+    async def by_username(self, username: str) -> PersonRow | None:
+        return await self.db.scalar(select(PersonRow).where(PersonRow.username == username))

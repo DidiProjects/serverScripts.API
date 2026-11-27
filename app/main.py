@@ -3,7 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.middleware.access_log import AccessLogMiddleware
 from app.api.middleware.request_id import RequestIdMiddleware
-from app.api.v1.routers import me, projects
+from app.api.v1.routers import me, projects, sessions
 from app.core import errors
 from app.core.config import get_settings
 from app.core.logging import configure
@@ -28,6 +28,7 @@ def create_app() -> FastAPI:
 
     app.include_router(me.router)
     app.include_router(projects.router)
+    app.include_router(sessions.router)
 
     # Added inner to outer: the request id wraps the access log, which sees the 500 the
     # unexpected-error middleware answers; CORS outermost, so error answers carry its headers too
