@@ -313,7 +313,12 @@ mover e apagar devolvem `409 project_in_use` (decisão 12.17).
 - **Conteúdo de arquivo:** não existe rota nem método de serviço que o leia.
 - **Nomes de arquivo:** não vão para logs nem para auditoria. O middleware de log registra método,
   rota com parâmetros substituídos (`/v1/projects/{p}/files/{path}`), status e duração. Auditoria
-  guarda `path_hash = sha256(slug + caminho)` e tamanho.
+  guarda `path_hash = sha256(slug + caminho)` e tamanho. Tudo passa por `services/audit.py`, que recusa
+  (com erro, nunca em silêncio) detalhe com chave de nome ou caminho, valor que pareça caminho ou nome
+  de arquivo, valor aninhado ou longo, e arquivo referido por outra coisa que não o hash.
+- **Admin só com metadados:** `tests/security/test_admin_schemas.py` percorre o OpenAPI e falha se
+  alguma resposta de `/v1/admin/*` tiver campo de caminho, arquivo ou conteúdo, inclusive as rotas
+  que ainda vão existir.
 - **Admin sem conteúdo:** testes em `tests/security/` percorrem todos os esquemas de
   `/v1/admin/*` e falham se encontrarem campos como `name`, `path`, `filename` ligados a arquivos.
 - **Acesso cruzado:** testes tentam cada rota de projeto como não membro e esperam `404` (não
