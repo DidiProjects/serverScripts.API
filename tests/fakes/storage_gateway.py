@@ -17,6 +17,7 @@ class FakeStorageGateway:
         self.uploads: dict[str, bytearray] = {}
         self.meta: dict[str, dict[str, Any]] = {}
         self.calls: list[tuple[str, str, str]] = []
+        self.keys_seen: list[str | None] = []
 
     def add_project(self, slug: str, members: dict[str, int]) -> None:
         self.members[slug] = members
@@ -42,8 +43,11 @@ class FakeStorageGateway:
         if parts and tree.get("/".join(parts), {}).get("type") != "dir":
             raise GatewayRefused("not_found")
 
-    async def call(self, op: str, project: str, person: str, **fields: Any) -> dict[str, Any]:
+    async def call(
+        self, op: str, project: str, person: str, key: str | None = None, **fields: Any
+    ) -> dict[str, Any]:
         self.calls.append((op, project, person))
+        self.keys_seen.append(key)
         uid = self._uid(project, person)
         tree = self.files[project]
         now = int(time.time())
@@ -147,7 +151,10 @@ class FakeStorageGateway:
             return {"ok": True, "bytes": sum(e.get("size") or 0 for e in tree.values())}
         raise GatewayRefused("not_found")
 
-    async def append(self, project: str, person: str, upload_id: str, offset: int, data: bytes) -> int:
+    async def append(
+        self, project: str, person: str, upload_id: str, offset: int, data: bytes, key: str | None = None
+    ) -> int:
+        self.keys_seen.append(key)
         self._uid(project, person)
         buffer = self.uploads.get(upload_id)
         if buffer is None:

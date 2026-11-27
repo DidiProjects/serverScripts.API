@@ -6,6 +6,7 @@ from functools import lru_cache
 from app.core.config import get_settings, read_secret
 from app.integrations.jupyterhub.client import HubClient
 from app.integrations.jupyterhub.port import Hub
+from app.integrations.openbao.client import KeyStore, OpenBaoKeyStore
 from app.integrations.prep_status import PrepStatus, PrepStatusFiles
 from app.integrations.slurm.client import SlurmClient
 from app.integrations.slurm.port import Slurm
@@ -34,3 +35,11 @@ def get_prep_status() -> PrepStatus:
 @lru_cache
 def get_storage_gateway() -> StorageGateway:
     return StorageGatewayClient(get_settings().STORAGE_GATEWAY_SOCKET)
+
+
+@lru_cache
+def get_key_store() -> KeyStore:
+    settings = get_settings()
+    return OpenBaoKeyStore(
+        settings.OPENBAO_ADDR, settings.OPENBAO_ROLE_ID, read_secret(settings.OPENBAO_SECRET_ID_FILE)
+    )

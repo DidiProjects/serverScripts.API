@@ -94,8 +94,9 @@ o `sssd` ainda não viu um membro novo do authentik); `exists` → `409 already_
 | `usage(project)` | bytes usados |
 | `destroy(project)` | apaga tudo, sem listar (encerramento de projeto) |
 
-Não há `read`. Abrir e fechar a pasta gocryptfs é feito pelo próprio gateway, que pede a chave à
-API (que a busca no OpenBao) só pelo tempo da operação.
+Não há `read`. Abrir e fechar a pasta gocryptfs é feito pelo próprio gateway, só pelo tempo da
+operação, com a chave que a API manda no cabeçalho `X-Project-Key` de cada chamada (o gateway não
+tem rede; a API busca a chave no OpenBao, decisão de 2026-11-27). Chave errada: `403 bad_key`.
 
 ---
 

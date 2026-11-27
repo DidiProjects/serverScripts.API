@@ -9,6 +9,7 @@ from app.core.logging import get_logger
 from app.core.principal import Person
 from app.domain.schemas.files import FileItem, FileListing
 from app.infrastructure.database.models import ProjectRow
+from app.integrations.openbao.client import KeyStore
 from app.integrations.storage_gateway.port import GatewayRefused, StorageGateway
 from app.repositories.people import PeopleRepository
 from app.repositories.sessions import SessionRepository
@@ -55,11 +56,13 @@ class FileService:
         people: PeopleRepository,
         audit: AuditService,
         sessions: SessionRepository,
+        keys: KeyStore,
     ) -> None:
         self.gateway = gateway
         self.people = people
         self.audit = audit
         self.sessions = sessions
+        self.keys = keys
 
     async def _not_in_another_session(self, project: ProjectRow, person: Person) -> None:
         """Decision 12.17: while someone else's session runs in the project, the others may still
@@ -73,8 +76,9 @@ class FileService:
             )
 
     async def _call(self, op: str, project: ProjectRow, person: Person, **fields):
+        key = await self.keys.get(project.slug)
         try:
-            return await self.gateway.call(op, project.slug, person.username, **fields)
+            return await self.gateway.call(op, project.slug, person.username, key=key, **fields)
         except GatewayRefused as error:
             raise refused(error) from None
 

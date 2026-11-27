@@ -17,11 +17,12 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.api.v1.dependencies import get_verifier
-from app.api.v1.integrations import get_hub, get_prep_status, get_slurm, get_storage_gateway
+from app.api.v1.integrations import get_hub, get_key_store, get_prep_status, get_slurm, get_storage_gateway
 from app.core.auth import TokenVerifier
 from app.infrastructure.database.session import get_db
 from app.main import create_app
 from tests.fakes.jupyterhub import FakeHub
+from tests.fakes.keys import FakeKeyStore
 from tests.fakes.prep_status import FakePrepStatus
 from tests.fakes.slurm import FakeSlurm
 from tests.fakes.storage_gateway import FakeStorageGateway
@@ -138,7 +139,14 @@ async def add_project(db_sessions, slug, name=None, kind="team", gid=None, state
 
 
 @pytest.fixture
-def storage(app) -> FakeStorageGateway:
+def key_store(app) -> FakeKeyStore:
+    store = FakeKeyStore()
+    app.dependency_overrides[get_key_store] = lambda: store
+    return store
+
+
+@pytest.fixture
+def storage(app, key_store) -> FakeStorageGateway:
     gateway = FakeStorageGateway()
     app.dependency_overrides[get_storage_gateway] = lambda: gateway
     return gateway

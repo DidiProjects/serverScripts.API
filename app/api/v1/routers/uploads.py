@@ -6,8 +6,9 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Header, Request, Response
 
 from app.api.v1.dependencies import CurrentPerson, Db, MemberProject
-from app.api.v1.integrations import get_storage_gateway
+from app.api.v1.integrations import get_key_store, get_storage_gateway
 from app.core.errors import AppError, InvalidRequest
+from app.integrations.openbao.client import KeyStore
 from app.integrations.storage_gateway.port import StorageGateway
 from app.repositories.people import PeopleRepository
 from app.services.audit import AuditService
@@ -21,8 +22,12 @@ class PayloadTooLarge(AppError):
     code, status, title = "payload_too_large", 413, "Parte grande demais"
 
 
-def service(db: Db, gateway: Annotated[StorageGateway, Depends(get_storage_gateway)]) -> UploadService:
-    return UploadService(db, gateway, PeopleRepository(db), AuditService(db))
+def service(
+    db: Db,
+    gateway: Annotated[StorageGateway, Depends(get_storage_gateway)],
+    keys: Annotated[KeyStore, Depends(get_key_store)],
+) -> UploadService:
+    return UploadService(db, gateway, PeopleRepository(db), AuditService(db), keys)
 
 
 Uploads = Annotated[UploadService, Depends(service)]
