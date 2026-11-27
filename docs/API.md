@@ -302,6 +302,10 @@ arquivo.
 
 ## 9. Rotas internas
 
+Assinatura errada ou ausente: `401`, antes de ler o corpo. `/internal/slurm/events` responde `202`
+`{"known": true | false}`: o evento só adianta; a sessão é atualizada pelo hub e pelo Slurm, e a
+reconciliação do worker (a cada 10 s) chega ao mesmo estado sem ele.
+
 Só na rede interna do Compose, com `X-Internal-Signature: sha256=<hex>` (HMAC-SHA256 do corpo
 cru, chave `internal_hmac.key` em hexadecimal).
 

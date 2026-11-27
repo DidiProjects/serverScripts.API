@@ -83,3 +83,23 @@ class SessionRepository:
 
     async def set(self, session_id: uuid.UUID, **values: Any) -> None:
         await self.db.execute(update(SessionRow).where(SessionRow.id == session_id).values(**values))
+
+    async def by_job(self, job_id: int) -> tuple[SessionRow, ProjectRow, PersonRow] | None:
+        row = await self.db.execute(
+            select(SessionRow, ProjectRow, PersonRow)
+            .join(ProjectRow, ProjectRow.id == SessionRow.project_id)
+            .join(PersonRow, PersonRow.id == SessionRow.person_id)
+            .where(SessionRow.slurm_job_id == job_id)
+        )
+        return row.tuples().first()
+
+    async def following(self) -> list[tuple[SessionRow, ProjectRow, PersonRow]]:
+        """Live sessions whose job the hub has (or will have) submitted: the ones to reconcile."""
+        rows = await self.db.execute(
+            select(SessionRow, ProjectRow, PersonRow)
+            .join(ProjectRow, ProjectRow.id == SessionRow.project_id)
+            .join(PersonRow, PersonRow.id == SessionRow.person_id)
+            .where(SessionRow.state.in_(["queued", "starting", "ready", "ending"]))
+            .order_by(SessionRow.created_at)
+        )
+        return list(rows.tuples().all())

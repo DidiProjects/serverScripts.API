@@ -17,9 +17,12 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.api.v1.dependencies import get_verifier
+from app.api.v1.integrations import get_hub, get_slurm
 from app.core.auth import TokenVerifier
 from app.infrastructure.database.session import get_db
 from app.main import create_app
+from tests.fakes.jupyterhub import FakeHub
+from tests.fakes.slurm import FakeSlurm
 
 DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
 ISSUER = "https://auth.test/application/o/serverscripts/"
@@ -122,3 +125,25 @@ async def add_project(db_sessions, slug, name=None, kind="team", gid=None, state
                 {"u": f"{slug}-member-{n}", "uid": next(_uids), "slug": slug},
             )
         await session.commit()
+
+
+@pytest.fixture
+def fakes(app):
+    slurm = FakeSlurm()
+    hub = FakeHub(slurm)
+    app.dependency_overrides[get_hub] = lambda: hub
+    app.dependency_overrides[get_slurm] = lambda: slurm
+    return hub, slurm
+
+
+@pytest.fixture
+async def project(db_sessions):
+    await add_project(db_sessions, "painel", "Painel")
+    async with db_sessions() as db:
+        await db.execute(
+            text(
+                "INSERT INTO people (username, display_name, uid, gid) "
+                "VALUES ('ana', 'Ana', 10001, 10001), ('bia', 'Bia', 10002, 10002)"
+            )
+        )
+        await db.commit()

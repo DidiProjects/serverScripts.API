@@ -275,3 +275,35 @@ def _qos(project: ProjectRow, now: datetime) -> str:
     if project.project_class == "alta" and (project.class_until is None or project.class_until > now):
         return "alta"
     return "normal"
+
+
+def build_session_service(db, hub: Hub, slurm: Slurm) -> SessionService:
+    from app.core.config import get_settings
+
+    settings = get_settings()
+    return SessionService(
+        SessionRepository(db),
+        PeopleRepository(db),
+        SettingsRepository(db),
+        AuditService(db),
+        hub,
+        slurm,
+        settings.SESSION_MEMORY_MB_PER_CPU,
+        settings.JUPYTERHUB_PUBLIC_URL,
+    )
+
+
+async def reconcile(service: SessionService) -> int:
+    """Refreshes every session being followed (roadmap 3.4); the job hooks only make it sooner.
+    One session that fails to refresh is logged and left for the next round."""
+    refreshed = 0
+    for session, project, owner in await service.sessions.following():
+        try:
+            await service.refresh(session, project, owner)
+            refreshed += 1
+        except Exception as error:
+            log.error(
+                "session not reconciled",
+                extra={"session": str(session.id), "error_type": type(error).__name__},
+            )
+    return refreshed
