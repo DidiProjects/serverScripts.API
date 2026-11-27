@@ -27,6 +27,11 @@ class Settings(BaseSettings):
     AUTHENTIK_API_URL: str = ""
     AUTHENTIK_API_TOKEN_FILE: str = ""
     ADMIN_GROUP: str = "serverscripts:admin"
+    # The LDAP provider's uidStartNumber and gidStartNumber in authentik: people's uids and the
+    # projects' gids are computed as it does (services/members.py). People start at 10000, the
+    # range the node's session firewall applies to.
+    AUTHENTIK_UID_START_NUMBER: int = 10000
+    AUTHENTIK_GID_START_NUMBER: int = 20000
 
     # Memory each core carries (decision 12.22): the platform's NODE_MEMORY_MB / NODE_CPUS. Fixed
     # by the platform, so it is configuration here, not an admin setting.

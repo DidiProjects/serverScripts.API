@@ -117,10 +117,21 @@ API (que a busca no OpenBao) só pelo tempo da operação.
 | Operação | Uso |
 |---|---|
 | validação de tokens | JWKS em cache (`core/auth.py`), sem chamar o authentik a cada requisição |
-| `group_members(slug)` | `GET /api/v3/core/groups/?name=exec-proj-<slug>` com membros, para `sync_members` |
+| `groups_with_prefix("exec-proj-")` | `GET /api/v3/core/groups/?name__startswith=exec-proj-&include_users=true`, paginado, para `sync_members` |
 | `user(username)` | nome e e-mail para notificações |
 
 Token de API **só leitura**. Criar grupos e gerir membros é feito no authentik pelo admin.
+
+**`sync_members`** (`services/members.py`, a cada 5 min no worker): cada grupo `exec-proj-<slug>` é
+um projeto. Grupo novo cria o projeto: nome e tipo vêm dos atributos `name` e `kind` do grupo (senão,
+o slug, e `individual` com um membro ativo). Pessoas e membros são reescritos a cada rodada. Grupo
+que some não encerra o projeto: encerrar é uma decisão (12.16). O gid de um projeto existente não
+muda, porque a pasta em disco é dele; uma diferença vira aviso no log.
+
+**uid e gid** são calculados como o provedor LDAP do authentik calcula, para baterem com o `sssd`
+do nó: atributo `uidNumber` / `gidNumber`, senão `AUTHENTIK_UID_START_NUMBER + pk` da pessoa e
+`AUTHENTIK_GID_START_NUMBER + num_pk` do grupo. O gid de uma pessoa é o do grupo pessoal (= uid).
+A pessoa é identificada pelo uid: um username renomeado no authentik segue o mesmo registro.
 
 ---
 

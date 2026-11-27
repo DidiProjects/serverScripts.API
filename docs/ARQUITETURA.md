@@ -358,6 +358,7 @@ Lista de códigos em docs/API.md, seção 7.
 | `SERVICES_ISSUER`, `SCRIPTS_SERVICES_AUDIENCE` | | tokens de serviços externos |
 | `AUTHENTIK_API_URL`, `AUTHENTIK_API_TOKEN_FILE` | | grupos dos projetos (só leitura) |
 | `ADMIN_GROUP` | `serverscripts:admin` | quem é admin |
+| `AUTHENTIK_UID_START_NUMBER`, `AUTHENTIK_GID_START_NUMBER` | `10000`, `20000` | iguais ao *uidStartNumber* e *gidStartNumber* do provedor LDAP do authentik |
 | `SESSION_MEMORY_MB_PER_CPU` | `2457` | memória de cada núcleo, fixada pela plataforma (`NODE_MEMORY_MB / NODE_CPUS`, decisão 12.22) |
 | `SLURMRESTD_URL` | `http://slurmrestd:6820` | Slurm |
 | `SLURM_JWT_KEY_FILE` | `/run/secrets/jwt_key` | assinar o JWT do Slurm |
