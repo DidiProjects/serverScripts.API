@@ -21,11 +21,14 @@ from app.core.errors import (
 )
 from app.core.logging import get_logger
 from app.core.principal import Person
+from app.domain.packages import invalid_names, normalized
 from app.domain.schemas.sessions import ProjectRef, Queue, Session, SessionRequest
 from app.domain.session_state import TERMINAL, EndReason, Event, InvalidTransition, State, next_state
 from app.infrastructure.database.models import PersonRow, ProjectRow, SessionRow
 from app.integrations.jupyterhub.port import Hub, HubError
-from app.integrations.slurm.port import Slurm
+from app.integrations.prep_status import PrepStatus, PrepStatusFiles
+from app.integrations.slurm.port import JobSpec, Slurm, SlurmError
+from app.repositories.packages import PackageListRepository
 from app.repositories.people import PeopleRepository
 from app.repositories.sessions import LockTaken, SessionRepository
 from app.repositories.settings import SettingsRepository
@@ -63,7 +66,13 @@ class SessionService:
         slurm: Slurm,
         memory_mb_per_cpu: int,
         hub_public_url: str,
+        packages: PackageListRepository,
+        prep: PrepStatus,
+        prep_logs_dir: str,
     ) -> None:
+        self.packages = packages
+        self.prep = prep
+        self.prep_logs_dir = prep_logs_dir.rstrip("/")
         self.sessions = sessions
         self.people = people
         self.settings = settings
@@ -94,6 +103,8 @@ class SessionService:
         if await self.sessions.live_count_for(row.id) >= limits["session.max_concurrent_per_person"]:
             raise TooManySessions(limit=limits["session.max_concurrent_per_person"])
 
+        lists = await self._lists(project, request)
+        preparing = any(lists.values())
         end = now + timedelta(hours=request.hours)
         values = {
             "project_id": project.id,
@@ -104,9 +115,10 @@ class SessionService:
             "hours": Decimal(str(request.hours)),
             "mode": "asap",
             "internet": project.internet_access,
-            "state": State.QUEUED.value,
+            "state": (State.PREPARING if preparing else State.QUEUED).value,
+            "prep_state": "running" if preparing else None,
             "hub_server": project.slug,
-            "packages": request.packages or {},
+            "packages": lists,
         }
         try:
             session = await self.sessions.create(values, now, end)
@@ -128,16 +140,62 @@ class SessionService:
         )
         await self.sessions.db.commit()
 
+        if preparing:
+            await self._submit_prep(session, project, person.username, lists, limits["prep.limits"], now)
+        else:
+            await self._start_ide(session, project, person.username, now)
+        return session
+
+    async def _lists(self, project: ProjectRow, request: SessionRequest) -> dict[str, list[str]]:
+        """The lists to prepare: the request's runtimes where it gives them, the project's (or the
+        admin's default) for the rest; every name as the platform's installer accepts it."""
+        lists = await self.packages.lists(project.id)
+        for runtime, names in (request.packages or {}).items():
+            lists[runtime] = normalized(names)
+        bad = {runtime: invalid_names(runtime, names) for runtime, names in lists.items()}
+        if any(bad.values()):
+            raise InvalidRequest("Nomes de pacote inválidos.", packages={k: v for k, v in bad.items() if v})
+        return lists
+
+    async def _submit_prep(self, session, project, username: str, lists, limits, now: datetime) -> None:
+        env = {"PREP_PROJECT": project.slug, "PREP_SESSION": str(session.id), "PREP_IDE": session.ide}
+        env.update({f"PREP_{runtime.upper()}": " ".join(names) for runtime, names in lists.items()})
+        job = JobSpec(
+            name=f"prep-{project.slug}",
+            script="#!/bin/bash\nexec /usr/local/libexec/exec/prep.sh",
+            partition="prep",
+            qos="normal",
+            account=f"proj-{project.slug}",
+            cpus=limits["cpus"],
+            time_limit_minutes=limits["minutes"],
+            working_directory="/tmp",  # noqa: S108  (the job's cwd on the node)
+            standard_output=f"{self.prep_logs_dir}/{project.slug}/{session.id}.log",
+            environment=env,
+        )
+        try:
+            job_id = await self.slurm.submit(job, username)
+        except SlurmError as error:
+            log.error("preparation not submitted", extra={"error_type": type(error).__name__})
+            await self._apply(session, Event.FAILED, now=now)
+            await self.sessions.db.commit()
+            raise PlatformUnavailable(
+                "A fila não aceitou a preparação de pacotes agora; tente de novo."
+            ) from None
+        await self.sessions.set(session.id, prep_job_id=job_id)
+        session.prep_job_id = job_id
+        await self.sessions.db.commit()
+
+    async def _start_ide(self, session, project, username: str, now: datetime) -> None:
         options = {
-            "ide": request.ide,
-            "cpus": request.cpus,
-            "hours": request.hours,
+            "ide": session.ide,
+            "cpus": session.cpus,
+            "hours": float(session.hours),
             "qos": _qos(project, now),
             "account": f"proj-{project.slug}",
-            "internet": bool(project.internet_access),
+            "internet": bool(session.internet),
         }
         try:
-            await self.hub.start(person.username, project.slug, options)
+            await self.hub.start(username, project.slug, options)
         except HubError as error:
             log.error("hub refused a session", extra={"error_type": type(error).__name__})
             await self._apply(session, Event.FAILED, now=now)
@@ -145,7 +203,6 @@ class SessionService:
             raise PlatformUnavailable(
                 "O servidor de IDEs não aceitou a sessão agora; tente de novo."
             ) from None
-        return session
 
     # --- following -------------------------------------------------------------------------------
 
@@ -155,6 +212,9 @@ class SessionService:
         """Moves the session by what the hub and Slurm say now."""
         now = now or datetime.now(UTC)
         if State(session.state) in TERMINAL:
+            return
+        if State(session.state) is State.PREPARING:
+            await self._follow_prep(session, project, owner, now)
             return
         status = await self.hub.server(owner.username, project.slug)
         if status and status.job_id and session.slurm_job_id is None:
@@ -190,6 +250,35 @@ class SessionService:
         if state is State.STARTING and status is not None and status.ready:
             await self._apply(session, Event.HUB_READY, now=now)
 
+    async def _follow_prep(self, session, project, owner, now: datetime) -> None:
+        """Preparation ended (done, partial or failed): the session goes on either way (plan 5.3),
+        with the list of what failed, and the IDE is started."""
+        job = await self.slurm.get_job(session.prep_job_id, owner.username) if session.prep_job_id else None
+        if job is not None and job.state not in _FINISHED:
+            return
+        status = self.prep.read(project.slug, session.id)
+        if status is None or status["state"] == "running":
+            # The job ended without a final status (time limit, node lost): nothing is known
+            # installed; the session still opens.
+            status = {"state": "failed", "failed": []}
+        await self._apply(
+            session, Event.PREP_DONE, now=now, prep_state=status["state"], prep_failed=status["failed"]
+        )
+        try:
+            await self._start_ide(session, project, owner.username, now)
+        except PlatformUnavailable:
+            log.error("session failed after its preparation", extra={"session": str(session.id)})
+
+    def preparation(self, session: SessionRow, project: ProjectRow) -> dict | None:
+        if session.prep_state is None:
+            return None
+        if session.prep_state == "running":
+            live = self.prep.read(project.slug, session.id)
+            if live:
+                return live
+            return {"state": "running", "total": None, "installed": None, "failed": []}
+        return {"state": session.prep_state, "failed": session.prep_failed or []}
+
     async def end(
         self,
         person: Person,
@@ -209,6 +298,11 @@ class SessionService:
         except HubError as error:
             log.error("hub refused to stop a session", extra={"error_type": type(error).__name__})
             raise PlatformUnavailable("Não foi possível encerrar agora; tente de novo.") from None
+        if state is State.PREPARING and session.prep_job_id:
+            try:
+                await self.slurm.cancel(session.prep_job_id, owner.username)
+            except SlurmError as error:
+                log.error("preparation not cancelled", extra={"error_type": type(error).__name__})
         if state in (State.QUEUED, State.PREPARING, State.SCHEDULED):
             await self._apply(session, Event.CANCEL, now=now)
         else:
@@ -257,6 +351,7 @@ class SessionService:
             state=state.value,
             end_reason=session.end_reason,
             queue=Queue(expected_start=session.expected_start) if state is State.QUEUED else None,
+            preparation=self.preparation(session, project),
             starts_at=session.started_at,
             ends_at=session.ends_at,
             open_url=f"{self.hub_public_url}/{hub_url.lstrip('/')}"
@@ -277,7 +372,7 @@ def _qos(project: ProjectRow, now: datetime) -> str:
     return "normal"
 
 
-def build_session_service(db, hub: Hub, slurm: Slurm) -> SessionService:
+def build_session_service(db, hub: Hub, slurm: Slurm, prep: PrepStatus | None = None) -> SessionService:
     from app.core.config import get_settings
 
     settings = get_settings()
@@ -290,6 +385,9 @@ def build_session_service(db, hub: Hub, slurm: Slurm) -> SessionService:
         slurm,
         settings.SESSION_MEMORY_MB_PER_CPU,
         settings.JUPYTERHUB_PUBLIC_URL,
+        PackageListRepository(db),
+        prep if prep is not None else PrepStatusFiles(settings.PREP_LOGS_DIR),
+        settings.PREP_LOGS_DIR,
     )
 
 

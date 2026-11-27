@@ -370,6 +370,7 @@ Lista de códigos em docs/API.md, seção 7.
 | `SLURM_OPERATOR_USER` | `scripts-api` | tarefas e admin |
 | `JUPYTERHUB_API_URL`, `JUPYTERHUB_API_TOKEN_FILE` | `http://jupyterhub:8081/hub/api` | sessões |
 | `JUPYTERHUB_PUBLIC_URL` | `https://exec.didilv93.com:8443/` | link "Voltar ao IDE" |
+| `PREP_LOGS_DIR` | `/srv/exec/prep-logs` | status e log das preparações (montado só leitura) |
 | `STORAGE_GATEWAY_SOCKET` | `/run/storage-gateway/gw.sock` | arquivos |
 | `OPENBAO_ADDR`, `OPENBAO_ROLE_ID`, `OPENBAO_SECRET_ID_FILE` | | chaves dos projetos |
 | `GIT_GATEWAY_URL`, `GIT_GATEWAY_TOKEN_FILE` | `http://git-gateway:8083` | repositórios vinculados |

@@ -17,11 +17,12 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.api.v1.dependencies import get_verifier
-from app.api.v1.integrations import get_hub, get_slurm
+from app.api.v1.integrations import get_hub, get_prep_status, get_slurm
 from app.core.auth import TokenVerifier
 from app.infrastructure.database.session import get_db
 from app.main import create_app
 from tests.fakes.jupyterhub import FakeHub
+from tests.fakes.prep_status import FakePrepStatus
 from tests.fakes.slurm import FakeSlurm
 
 DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
@@ -73,7 +74,7 @@ async def db_sessions(database) -> AsyncIterator[async_sessionmaker[AsyncSession
     engine = create_async_engine(database)
     async with engine.begin() as connection:
         # DELETE, not TRUNCATE ... CASCADE: that would empty admin_settings too (updated_by).
-        for table in ("audit_events", "sessions", "project_members", "projects", "people"):
+        for table in ("audit_events", "sessions", "package_lists", "project_members", "projects", "people"):
             await connection.execute(text(f"DELETE FROM {table}"))  # noqa: S608
     yield async_sessionmaker(engine, expire_on_commit=False)
     await engine.dispose()
@@ -128,7 +129,14 @@ async def add_project(db_sessions, slug, name=None, kind="team", gid=None, state
 
 
 @pytest.fixture
-def fakes(app):
+def prep_status(app) -> FakePrepStatus:
+    status = FakePrepStatus()
+    app.dependency_overrides[get_prep_status] = lambda: status
+    return status
+
+
+@pytest.fixture
+def fakes(app, prep_status):
     slurm = FakeSlurm()
     hub = FakeHub(slurm)
     app.dependency_overrides[get_hub] = lambda: hub
