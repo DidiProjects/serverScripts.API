@@ -1,0 +1,124 @@
+"""Shared fixtures: a migrated test database (TEST_DATABASE_URL), people's tokens signed by a test
+key, and the app wired to both. Tests that need the database skip without TEST_DATABASE_URL, and a
+skipped test is not a green one (CLAUDE.md)."""
+
+import itertools
+import os
+import time
+from collections.abc import AsyncIterator
+
+import jwt
+import pytest
+from alembic import command
+from alembic.config import Config
+from cryptography.hazmat.primitives.asymmetric import rsa
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+from app.api.v1.dependencies import get_verifier
+from app.core.auth import TokenVerifier
+from app.infrastructure.database.session import get_db
+from app.main import create_app
+
+DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
+ISSUER = "https://auth.test/application/o/serverscripts/"
+AUDIENCE = "serverscripts"
+ADMIN_GROUP = "serverscripts:admin"
+KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+needs_db = pytest.mark.skipif(not DATABASE_URL, reason="TEST_DATABASE_URL not set")
+_uids = itertools.count(20000)
+_gids = itertools.count(50000)
+
+
+def token(username="marina", groups=(), mfa=False, key=KEY, **claims) -> str:
+    now = int(time.time())
+    payload = {
+        "iss": ISSUER,
+        "aud": AUDIENCE,
+        "sub": f"sub-{username}",
+        "iat": now,
+        "exp": now + 300,
+        "preferred_username": username,
+        "name": username.title(),
+        "email": f"{username}@example.org",
+        "groups": list(groups),
+        "amr": ["pwd", "mfa"] if mfa else ["pwd"],
+        **claims,
+    }
+    return jwt.encode(payload, key, algorithm="RS256")
+
+
+def bearer(*args, **kwargs) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token(*args, **kwargs)}"}
+
+
+@pytest.fixture(scope="session")
+def database():
+    if not DATABASE_URL:
+        pytest.skip("TEST_DATABASE_URL not set")
+    config = Config("alembic.ini")
+    config.set_main_option("sqlalchemy.url", DATABASE_URL)
+    config.attributes["configure_logger"] = False
+    command.upgrade(config, "head")
+    return DATABASE_URL
+
+
+@pytest.fixture
+async def db_sessions(database) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
+    engine = create_async_engine(database)
+    async with engine.begin() as connection:
+        # DELETE, not TRUNCATE ... CASCADE: that would empty admin_settings too (updated_by).
+        for table in ("project_members", "projects", "people"):
+            await connection.execute(text(f"DELETE FROM {table}"))  # noqa: S608
+    yield async_sessionmaker(engine, expire_on_commit=False)
+    await engine.dispose()
+
+
+@pytest.fixture
+def app(db_sessions):
+    app = create_app()
+    verifier = TokenVerifier(ISSUER, AUDIENCE, ADMIN_GROUP, key_for=lambda _token: KEY.public_key())
+
+    async def test_db() -> AsyncIterator[AsyncSession]:
+        async with db_sessions() as session:
+            yield session
+
+    app.dependency_overrides[get_db] = test_db
+    app.dependency_overrides[get_verifier] = lambda: verifier
+    return app
+
+
+@pytest.fixture
+async def client(app) -> AsyncIterator[AsyncClient]:
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        yield client
+
+
+async def add_project(db_sessions, slug, name=None, kind="team", gid=None, state="active", members=0) -> None:
+    async with db_sessions() as session:
+        await session.execute(
+            text(
+                "INSERT INTO projects (slug, name, kind, gid, expires_at, state) "
+                "VALUES (:slug, :name, :kind, :gid, now() + interval '30 days', :state)"
+            ),
+            {
+                "slug": slug,
+                "name": name or slug.title(),
+                "kind": kind,
+                "gid": gid or next(_gids),
+                "state": state,
+            },
+        )
+        for n in range(members):
+            await session.execute(
+                text(
+                    "WITH p AS (INSERT INTO people (username, uid, gid) "
+                    "VALUES (:u, :uid, :uid) RETURNING id) "
+                    "INSERT INTO project_members (project_id, person_id) "
+                    "SELECT (SELECT id FROM projects WHERE slug = :slug), id FROM p"
+                ),
+                {"u": f"{slug}-member-{n}", "uid": next(_uids), "slug": slug},
+            )
+        await session.commit()

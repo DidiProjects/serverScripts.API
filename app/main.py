@@ -3,6 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.middleware.access_log import AccessLogMiddleware
 from app.api.middleware.request_id import RequestIdMiddleware
+from app.api.v1.routers import me
 from app.core import errors
 from app.core.config import get_settings
 from app.core.logging import configure
@@ -24,6 +25,8 @@ def create_app() -> FastAPI:
     async def healthz() -> dict[str, str]:
         """The process is up. Dependencies are checked by /readyz (docs/ARQUITETURA.md, section 12)."""
         return {"status": "ok"}
+
+    app.include_router(me.router)
 
     # Added inner to outer: the request id wraps the access log, which sees the 500 the
     # unexpected-error middleware answers; CORS outermost, so error answers carry its headers too

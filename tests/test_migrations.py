@@ -48,7 +48,8 @@ def migrated():
     command.downgrade(alembic_config(), "base")
     command.upgrade(alembic_config(), "head")
     yield
-    command.downgrade(alembic_config(), "base")
+    # Back at head: the other tests share this database.
+    command.upgrade(alembic_config(), "head")
 
 
 async def test_tables_exist(migrated):
