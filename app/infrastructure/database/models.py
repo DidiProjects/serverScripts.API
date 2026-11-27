@@ -136,3 +136,17 @@ class PackageListRow(Base):
     packages: Mapped[Any] = mapped_column(JSONB)
     updated_at: Mapped[datetime] = mapped_column(server_default="now()")
     updated_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("people.id"))
+
+
+class UploadRow(Base):
+    """An upload in progress; no file name (the gateway keeps the destination in the project)."""
+
+    __tablename__ = "uploads"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"))
+    person_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("people.id"))
+    length: Mapped[int] = mapped_column(BigInteger)
+    path_hash: Mapped[str]
+    created_at: Mapped[datetime] = mapped_column(server_default="now()")
+    expires_at: Mapped[datetime]

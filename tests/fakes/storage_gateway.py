@@ -15,6 +15,7 @@ class FakeStorageGateway:
         self.members: dict[str, dict[str, int]] = {}
         self.files: dict[str, dict[str, dict[str, Any]]] = {}
         self.uploads: dict[str, bytearray] = {}
+        self.meta: dict[str, dict[str, Any]] = {}
         self.calls: list[tuple[str, str, str]] = []
 
     def add_project(self, slug: str, members: dict[str, int]) -> None:
@@ -104,15 +105,31 @@ class FakeStorageGateway:
         if op == "upload_open":
             if fields["upload_id"] in self.uploads:
                 raise GatewayRefused("exists")
+            if "dest" in fields:
+                dest = "/".join(self._parts(fields["dest"]))
+                self._need_dir(tree, dest.split("/")[:-1])
+                if dest in tree:
+                    raise GatewayRefused("exists")
+                self.meta[fields["upload_id"]] = {"dest": fields["dest"], "length": fields["length"]}
             self.uploads[fields["upload_id"]] = bytearray()
             return {"ok": True, "offset": 0}
+        if op == "upload_status":
+            if fields["upload_id"] not in self.uploads:
+                raise GatewayRefused("not_found")
+            meta = self.meta.get(fields["upload_id"], {})
+            return {
+                "ok": True,
+                "offset": len(self.uploads[fields["upload_id"]]),
+                "length": meta.get("length"),
+            }
         if op == "upload_commit":
+            fields = {**self.meta.get(fields["upload_id"], {}), **fields}
             data = self.uploads.get(fields["upload_id"])
             if data is None:
                 raise GatewayRefused("not_found")
             if len(data) != fields["length"]:
                 raise GatewayRefused("length_mismatch")
-            if hashlib.sha256(data).hexdigest() != fields["sha256"]:
+            if fields.get("sha256") is not None and hashlib.sha256(data).hexdigest() != fields["sha256"]:
                 raise GatewayRefused("checksum_mismatch")
             parts = self._parts(fields["dest"])
             self._need_dir(tree, parts[:-1])
@@ -121,7 +138,8 @@ class FakeStorageGateway:
                 raise GatewayRefused("exists")
             tree[dest] = {"type": "file", "size": len(data), "mtime": now, "uid": uid}
             del self.uploads[fields["upload_id"]]
-            return {"ok": True, "size": len(data)}
+            self.meta.pop(fields["upload_id"], None)
+            return {"ok": True, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
         if op == "upload_abort":
             self.uploads.pop(fields["upload_id"], None)
             return {"ok": True}

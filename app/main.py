@@ -4,7 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.middleware.access_log import AccessLogMiddleware
 from app.api.middleware.request_id import RequestIdMiddleware
 from app.api.v1.internal import slurm_hooks
-from app.api.v1.routers import files, me, packages, projects, sessions
+from app.api.v1.routers import files, me, packages, projects, sessions, uploads
 from app.core import errors
 from app.core.config import get_settings
 from app.core.logging import configure
@@ -32,6 +32,7 @@ def create_app() -> FastAPI:
     app.include_router(sessions.router)
     app.include_router(packages.router)
     app.include_router(files.router)
+    app.include_router(uploads.router)
     app.include_router(slurm_hooks.router)
 
     # Added inner to outer: the request id wraps the access log, which sees the 500 the

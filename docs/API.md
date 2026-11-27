@@ -98,6 +98,11 @@ Não há rota que devolva o conteúdo de um arquivo.
 | `PATCH /v1/projects/{slug}/uploads/{id}` | envia uma parte (`Upload-Offset`, até 16 MB por parte) |
 | `DELETE /v1/projects/{slug}/uploads/{id}` | desiste |
 
+O destino (`path`) vai ao `storage-gateway`, que o guarda junto do envio dentro do projeto: o banco
+da API só tem quem, onde, o tamanho e o hash do caminho. A cota conta também os envios em andamento.
+Só quem começou o envio o continua (`404` para os outros). Parte fora do offset: `409 offset_mismatch`;
+destino ocupado: `409 already_exists` já na criação. Extensões: `creation`, `termination`.
+
 As partes são gravadas pelo `storage-gateway` como o uid da pessoa, num arquivo temporário dentro
 do projeto, e movidas ao destino no fim, depois de conferir o `sha256`. Evento `upload.completed`.
 
