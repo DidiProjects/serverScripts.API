@@ -50,7 +50,9 @@ def upgrade() -> None:
             usage_avg_cpus    NUMERIC(5,2),
             created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
             CHECK (state <> 'ended' OR ended_at IS NOT NULL),
-            CHECK ((state = 'ended') = (end_reason IS NOT NULL)),
+            -- ending already carries the reason it was asked for.
+            CHECK (state <> 'ended' OR end_reason IS NOT NULL),
+            CHECK (end_reason IS NULL OR state IN ('ending', 'ended')),
             CONSTRAINT sessions_project_lock
               EXCLUDE USING gist (project_id WITH =, period WITH &&)
               WHERE (state NOT IN ('ended', 'cancelled'))
