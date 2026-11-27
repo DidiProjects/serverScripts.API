@@ -37,6 +37,28 @@ assinado com a chave de `SLURM_JWT_KEY_FILE`, `sun` = username, `exp` = agora + 
 chamada em `integrations/slurm/jwt.py`. As chamadas "(operador)" e as reservas usam o usuário
 `scripts-api` da fila (AdminLevel=Operator, sem poder submeter jobs; serverScripts.INFRA PR 1.6).
 
+**Preparação de pacotes** (serverScripts.INFRA PR 3.6, `images/slurm/prep.sh`): `submit` como a
+pessoa, com `partition: prep`, `qos: normal`, `account: proj-<slug>`, `cpus_per_task` e
+`time_limit` de `prep.limits`, `current_working_directory: /tmp`,
+`standard_output: /srv/exec/prep-logs/<slug>/<sessão>.log`, script
+`#!/bin/bash\nexec /usr/local/libexec/exec/prep.sh` e no `environment`:
+
+| Variável | Valor |
+|---|---|
+| `PREP_PROJECT` | slug do projeto |
+| `PREP_SESSION` | id da sessão (nome do arquivo de status) |
+| `PREP_IDE` | `jupyter`, `rstudio` ou `vscode` |
+| `PREP_R`, `PREP_PYTHON`, `PREP_NODE` | a lista de cada runtime, separada por espaço (`six==1.17.0`, `left-pad@1.3.0`; R sem versão) |
+
+O progresso e o resultado ficam em `/srv/exec/prep-logs/<slug>/<sessão>.json`, reescrito a cada
+pacote: `{"state": "running" | "done" | "partial" | "failed", "total", "installed", "failed":
+[{"runtime", "package", "reason"}]}` (`reason`: `invalid name`, `installer failed`, `timed out`,
+`<runtime> is not in this IDE`). A API lê esse arquivo (montagem só leitura de `prep-logs`) a
+cada evento do job e na reconciliação; o fim do job vem pelo evento de `EpilogSlurmctld`. Job que
+termina sem `.json` com `state` final (tempo esgotado, nó perdido) conta como `failed`. A pasta
+`prep-logs/<slug>/` (dono `root`, grupo `exec-proj-<slug>`, `2770`) é criada junto com a pasta do
+projeto.
+
 **Sucesso se julga pelo corpo, não pelo status.** Medido no serverScripts.INFRA (PR 1.4): com um
 token inválido, `GET /slurm/v0.0.45/ping/` responde **HTTP 200** e o controlador aparece como não
 respondendo no corpo. O cliente confere `errors` (e, no ping, `responding`) em toda resposta.
@@ -139,15 +161,22 @@ alcança `kv/projects/*` e `kv/clients/*`.
 
 ## 6. git-gateway (`integrations/git_gateway`)
 
-API própria do serviço do serverScripts.INFRA:
+API própria do serviço do serverScripts.INFRA (PR 3.3), em `GIT_GATEWAY_URL`
+(`http://git-gateway:8083`, `control_net`), com `Authorization: Bearer <GIT_GATEWAY_TOKEN_FILE>`:
 
-| Operação | Uso |
+| Operação | Chamada |
 |---|---|
-| `link(project, url, mode)` | confere se a credencial da plataforma alcança o repositório; registra o vínculo |
-| `unlink(project, url)` | |
-| `limits()` | tamanho máximo de push e extensões recusadas, para mostrar no front |
+| `link(project, url, mode)` | `PUT /v1/links/<slug>/<dono>/<repo>` com `{"mode": "read" \| "read_write"}`. `200`; `422 unreachable` se a credencial da plataforma (GitHub App) não alcança o repositório: a API devolve isso ao membro como "instale o app da plataforma nesse repositório" |
+| `unlink(project, url)` | `DELETE /v1/links/<slug>/<dono>/<repo>`: `204`, `404` se não havia; o espelho do projeto é apagado |
+| `links(project)` | `GET /v1/links/<slug>`: `{"<dono>/<repo>": "<mode>"}` (reconciliação com `project_repos`) |
+| `limits()` / `set_limits(...)` | `GET` / `PUT /v1/limits`: `{"max_file_bytes", "max_push_bytes", "blocked_extensions": [".csv", ...]}`; padrão 2 MB, 10 MB e as extensões de dados mais comuns |
 
-Os registros de `pull` e `push` chegam por `POST /internal/egress/events`.
+Só repositórios do GitHub (`url` = `https://github.com/<dono>/<repo>`). O gateway guarda os vínculos
+dele; `project_repos` continua sendo a fonte, e a API reaplica o que faltar.
+
+Os registros de `fetch` e `push` chegam por `POST /internal/egress/events` (`source: "git"`,
+`destination: "github.com/<dono>/<repo>"`, com `files` e `commits` do push; motivos `not linked`,
+`read only`, `data file`, `file size`, `push size`, `upstream`).
 
 ---
 

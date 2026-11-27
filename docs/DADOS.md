@@ -63,7 +63,7 @@ CREATE TABLE package_lists (
     id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     project_id  UUID REFERENCES projects(id) ON DELETE CASCADE,
     runtime     TEXT NOT NULL CHECK (runtime IN ('r', 'python', 'node')),
-    packages    JSONB NOT NULL,                   -- ["data.table", "fable@0.4.1"]
+    packages    JSONB NOT NULL,                   -- ["data.table", "fable"]; versão só em python e node
     updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_by  UUID REFERENCES people(id),
     UNIQUE NULLS NOT DISTINCT (project_id, runtime)
@@ -185,8 +185,9 @@ CREATE TABLE egress_events (
     bytes_out   BIGINT NOT NULL DEFAULT 0,
     bytes_in    BIGINT NOT NULL DEFAULT 0,
     files       INTEGER,                          -- git push: quantidade de arquivos
+    commits     INTEGER,                          -- git push: quantidade de commits
     decision    TEXT NOT NULL CHECK (decision IN ('allowed', 'blocked')),
-    block_reason TEXT                             -- 'method', 'denied', 'auth' (camada de saída)
+    block_reason TEXT                             -- 'method', 'denied', 'auth'; git: 'not linked', 'read only', 'data file', 'file size', 'push size', 'upstream'
 );
 CREATE INDEX egress_events_session_day ON egress_events (session_id, at);
 

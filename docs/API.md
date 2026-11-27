@@ -114,7 +114,7 @@ do projeto, e movidas ao destino no fim, depois de conferir o `sha256`. Evento `
 |---|---|
 | `GET /v1/package-defaults` | lista padrão de cada IDE (definida pelo admin) |
 | `GET /v1/projects/{slug}/packages` | lista do projeto por runtime (`r`, `python`, `node`), ou o padrão se não houver |
-| `PUT /v1/projects/{slug}/packages/{runtime}` | substitui a lista do projeto (`{ "packages": ["data.table", "fable@0.4.1"] }`) |
+| `PUT /v1/projects/{slug}/packages/{runtime}` | substitui a lista do projeto (`{ "packages": ["data.table", "fable"] }`; versão fixa só em `python` (`six==1.17.0`) e `node` (`left-pad@1.3.0`)) |
 | `GET /v1/projects/{slug}/repos` | repositórios vinculados |
 | `POST /v1/projects/{slug}/repos` | vincula (`{ "url": "https://github.com/org/repo", "mode": "read_write" }`); o `git-gateway` confere o acesso |
 | `DELETE /v1/projects/{slug}/repos/{id}` | desvincula |
