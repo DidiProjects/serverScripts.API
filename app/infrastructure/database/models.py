@@ -3,10 +3,11 @@ schema's source; these only read and write it."""
 
 import uuid
 from datetime import datetime
+from decimal import Decimal
 from typing import Any, ClassVar
 
-from sqlalchemy import BigInteger, DateTime, ForeignKey, Text
-from sqlalchemy.dialects.postgresql import INET, JSONB, UUID
+from sqlalchemy import BigInteger, DateTime, ForeignKey, Numeric, Text
+from sqlalchemy.dialects.postgresql import INET, JSONB, TSTZRANGE, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -87,3 +88,38 @@ class AuditEventRow(Base):
     size_bytes: Mapped[int | None] = mapped_column(BigInteger)
     details: Mapped[Any | None] = mapped_column(JSONB)
     ip: Mapped[str | None] = mapped_column(INET)
+
+
+class SessionRow(Base):
+    __tablename__ = "sessions"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default="gen_random_uuid()"
+    )
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"))
+    person_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("people.id"))
+    ide: Mapped[str]
+    cpus: Mapped[int]
+    memory_mb: Mapped[int]
+    hours: Mapped[Decimal] = mapped_column(Numeric(4, 1))
+    mode: Mapped[str]
+    internet: Mapped[bool] = mapped_column(server_default="false")
+    state: Mapped[str]
+    period: Mapped[Any] = mapped_column(TSTZRANGE)
+    expected_start: Mapped[datetime | None]
+    started_at: Mapped[datetime | None]
+    ends_at: Mapped[datetime | None]
+    ended_at: Mapped[datetime | None]
+    end_reason: Mapped[str | None]
+    slurm_job_id: Mapped[int | None] = mapped_column(BigInteger)
+    slurm_reservation: Mapped[str | None]
+    hub_server: Mapped[str | None]
+    packages: Mapped[Any] = mapped_column(JSONB)
+    prep_job_id: Mapped[int | None] = mapped_column(BigInteger)
+    prep_state: Mapped[str | None]
+    prep_failed: Mapped[Any | None] = mapped_column(JSONB)
+    idle_minutes: Mapped[int] = mapped_column(server_default="0")
+    idle_warned_at: Mapped[datetime | None]
+    usage_max_mem_mb: Mapped[int | None]
+    usage_avg_cpus: Mapped[Decimal | None] = mapped_column(Numeric(5, 2))
+    created_at: Mapped[datetime] = mapped_column(server_default="now()")

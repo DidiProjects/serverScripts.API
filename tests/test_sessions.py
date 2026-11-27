@@ -1,0 +1,168 @@
+"""Sessions "as soon as possible" (roadmap 3.3), against the hub and Slurm fakes."""
+
+import pytest
+from sqlalchemy import text
+
+from app.api.v1.integrations import get_hub, get_slurm
+from tests.conftest import add_project, bearer
+from tests.fakes.jupyterhub import FakeHub
+from tests.fakes.slurm import FakeSlurm
+
+ANA = ("ana", ["exec-proj-painel"])
+BIA = ("bia", ["exec-proj-painel"])
+
+
+@pytest.fixture
+def fakes(app):
+    slurm = FakeSlurm()
+    hub = FakeHub(slurm)
+    app.dependency_overrides[get_hub] = lambda: hub
+    app.dependency_overrides[get_slurm] = lambda: slurm
+    return hub, slurm
+
+
+@pytest.fixture
+async def project(db_sessions):
+    await add_project(db_sessions, "painel", "Painel")
+    async with db_sessions() as db:
+        await db.execute(
+            text(
+                "INSERT INTO people (username, display_name, uid, gid) "
+                "VALUES ('ana', 'Ana', 10001, 10001), ('bia', 'Bia', 10002, 10002)"
+            )
+        )
+        await db.commit()
+
+
+def ask(**changes):
+    return {"project": "painel", "ide": "jupyter", "cpus": 2, "hours": 2, "mode": "asap", **changes}
+
+
+async def test_asap_goes_from_queued_to_ready(client, fakes, project):
+    hub, slurm = fakes
+    created = await client.post("/v1/sessions", json=ask(), headers=bearer(*ANA))
+    assert created.status_code == 201, created.text
+    session = created.json()
+    assert (session["state"], session["memory_mb"], session["internet"], session["owner"]) == (
+        "queued",
+        4914,
+        False,
+        "ana",
+    )
+    assert hub.options[("ana", "painel")] == {
+        "ide": "jupyter",
+        "cpus": 2,
+        "hours": 2.0,
+        "qos": "normal",
+        "account": "proj-painel",
+        "internet": False,
+    }
+    job_id = hub.servers[("ana", "painel")].job_id
+
+    slurm.set_state(job_id, "RUNNING")
+    starting = (await client.get(f"/v1/sessions/{session['id']}", headers=bearer(*ANA))).json()
+    assert (starting["state"], starting["ends_at"] is not None) == ("starting", True)
+
+    hub.mark_ready("ana", "painel")
+    ready = (await client.get(f"/v1/sessions/{session['id']}", headers=bearer(*ANA))).json()
+    assert ready["state"] == "ready"
+    assert ready["open_url"].endswith("/user/ana/painel/")
+
+
+async def test_the_project_lock_names_who_holds_it(client, fakes, project):
+    await client.post("/v1/sessions", json=ask(), headers=bearer(*ANA))
+    refused = await client.post("/v1/sessions", json=ask(ide="rstudio"), headers=bearer(*BIA))
+    assert refused.status_code == 409
+    body = refused.json()
+    assert (body["code"], body["locked_by"]) == ("project_locked", "Ana")
+    assert "until" in body
+
+
+async def test_limits_are_the_admin_s(client, fakes, project):
+    too_big = await client.post("/v1/sessions", json=ask(cpus=64), headers=bearer(*ANA))
+    assert (too_big.status_code, too_big.json()["code"]) == (422, "limit_exceeded")
+    too_long = await client.post("/v1/sessions", json=ask(hours=20), headers=bearer(*ANA))
+    assert too_long.json()["code"] == "limit_exceeded"
+    scheduled = await client.post("/v1/sessions", json=ask(mode="scheduled"), headers=bearer(*ANA))
+    assert scheduled.json()["code"] == "invalid_request"
+
+
+async def test_concurrent_sessions_per_person(client, fakes, db_sessions, project):
+    for slug in ("um", "dois", "tres"):
+        await add_project(db_sessions, slug)
+    groups = ["exec-proj-um", "exec-proj-dois", "exec-proj-tres"]
+    assert (
+        await client.post("/v1/sessions", json=ask(project="um"), headers=bearer("ana", groups))
+    ).status_code == 201
+    assert (
+        await client.post("/v1/sessions", json=ask(project="dois"), headers=bearer("ana", groups))
+    ).status_code == 201
+    third = await client.post("/v1/sessions", json=ask(project="tres"), headers=bearer("ana", groups))
+    assert (third.status_code, third.json()["code"]) == (422, "too_many_sessions")
+
+
+async def test_only_members_see_and_only_the_owner_ends(client, fakes, project):
+    session = (await client.post("/v1/sessions", json=ask(), headers=bearer(*ANA))).json()
+    outsider = await client.get(f"/v1/sessions/{session['id']}", headers=bearer("caio", []))
+    assert outsider.status_code == 404
+    assert (await client.post("/v1/sessions", json=ask(), headers=bearer("caio", []))).status_code == 404
+    colleague = await client.post(f"/v1/sessions/{session['id']}/end", headers=bearer(*BIA))
+    assert (colleague.status_code, colleague.json()["code"]) == (403, "forbidden")
+    listed = (await client.get("/v1/sessions", headers=bearer(*BIA))).json()["items"]
+    assert [s["id"] for s in listed] == [session["id"]]
+
+
+async def test_ending_a_ready_session_waits_for_the_job(client, fakes, project):
+    hub, slurm = fakes
+    session = (await client.post("/v1/sessions", json=ask(), headers=bearer(*ANA))).json()
+    job_id = hub.servers[("ana", "painel")].job_id
+    slurm.set_state(job_id, "RUNNING")
+    hub.mark_ready("ana", "painel")
+    await client.get(f"/v1/sessions/{session['id']}", headers=bearer(*ANA))
+
+    ending = (await client.post(f"/v1/sessions/{session['id']}/end", headers=bearer(*ANA))).json()
+    assert (ending["state"], ending["end_reason"]) == ("ending", "user")
+    ended = (await client.get(f"/v1/sessions/{session['id']}", headers=bearer(*ANA))).json()
+    assert (ended["state"], ended["end_reason"]) == ("ended", "user")
+    # The lock is free again.
+    assert (await client.post("/v1/sessions", json=ask(), headers=bearer(*BIA))).status_code == 201
+
+
+async def test_ending_a_queued_session_cancels_it(client, fakes, project):
+    session = (await client.post("/v1/sessions", json=ask(), headers=bearer(*ANA))).json()
+    cancelled = (await client.post(f"/v1/sessions/{session['id']}/end", headers=bearer(*ANA))).json()
+    assert cancelled["state"] == "cancelled"
+
+
+async def test_a_failed_job_ends_the_session_as_failed(client, fakes, project):
+    hub, slurm = fakes
+    session = (await client.post("/v1/sessions", json=ask(), headers=bearer(*ANA))).json()
+    slurm.set_state(hub.servers[("ana", "painel")].job_id, "FAILED")
+    failed = (await client.get(f"/v1/sessions/{session['id']}", headers=bearer(*ANA))).json()
+    assert (failed["state"], failed["end_reason"]) == ("ended", "failed")
+
+
+async def test_the_hub_refusing_ends_the_session_and_frees_the_lock(client, fakes, project):
+    hub, _ = fakes
+    hub.fail = True
+    refused = await client.post("/v1/sessions", json=ask(), headers=bearer(*ANA))
+    assert (refused.status_code, refused.json()["code"]) == (503, "platform_unavailable")
+    hub.fail = False
+    assert (await client.post("/v1/sessions", json=ask(), headers=bearer(*BIA))).status_code == 201
+
+
+async def test_internet_comes_from_the_project(client, fakes, db_sessions, project):
+    hub, _ = fakes
+    async with db_sessions() as db:
+        await db.execute(text("UPDATE projects SET internet_access = true WHERE slug = 'painel'"))
+        await db.commit()
+    session = (await client.post("/v1/sessions", json=ask(), headers=bearer(*ANA))).json()
+    assert session["internet"] is True
+    assert hub.options[("ana", "painel")]["internet"] is True
+
+
+async def test_requests_are_audited_without_names(client, fakes, db_sessions, project):
+    await client.post("/v1/sessions", json=ask(), headers=bearer(*ANA))
+    async with db_sessions() as db:
+        actions = (await db.execute(text("SELECT action, target_kind FROM audit_events ORDER BY id"))).all()
+    assert ("session.requested", "session") in actions

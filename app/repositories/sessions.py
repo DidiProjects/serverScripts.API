@@ -1,0 +1,85 @@
+import uuid
+from datetime import datetime
+from typing import Any
+
+from sqlalchemy import func, select, text, update
+from sqlalchemy.dialects.postgresql import Range
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.domain.session_state import LIVE
+from app.infrastructure.database.models import PersonRow, ProjectRow, SessionRow
+
+
+class LockTaken(Exception):
+    """The project's lock (sessions_project_lock) refused the session."""
+
+
+class SessionRepository:
+    def __init__(self, db: AsyncSession) -> None:
+        self.db = db
+
+    async def live_count_for(self, person_id: uuid.UUID) -> int:
+        return await self.db.scalar(
+            select(func.count()).where(
+                SessionRow.person_id == person_id, SessionRow.state.in_([s.value for s in LIVE])
+            )
+        )
+
+    async def holder(
+        self, project_id: uuid.UUID, start: datetime, end: datetime
+    ) -> tuple[SessionRow, PersonRow] | None:
+        """The live session that overlaps [start, end) in the project, with its person."""
+        row = await self.db.execute(
+            select(SessionRow, PersonRow)
+            .join(PersonRow, PersonRow.id == SessionRow.person_id)
+            .where(
+                SessionRow.project_id == project_id,
+                SessionRow.state.in_([s.value for s in LIVE]),
+                text("sessions.period && tstzrange(:start, :end)").bindparams(start=start, end=end),
+            )
+            .limit(1)
+        )
+        return row.tuples().first()
+
+    async def create(self, values: dict[str, Any], start: datetime, end: datetime) -> SessionRow:
+        """Inserts the session first in its transaction; a refused one rolls that transaction back,
+        so callers must not have written anything before it."""
+        session = SessionRow(**values, period=Range(start, end, bounds="[)"))
+        self.db.add(session)
+        try:
+            await self.db.flush()
+        except IntegrityError as error:
+            await self.db.rollback()
+            if "sessions_project_lock" in str(error.orig):
+                raise LockTaken from error
+            raise
+        await self.db.refresh(session)
+        return session
+
+    async def get(self, session_id: uuid.UUID) -> tuple[SessionRow, ProjectRow, PersonRow] | None:
+        row = await self.db.execute(
+            select(SessionRow, ProjectRow, PersonRow)
+            .join(ProjectRow, ProjectRow.id == SessionRow.project_id)
+            .join(PersonRow, PersonRow.id == SessionRow.person_id)
+            .where(SessionRow.id == session_id)
+        )
+        return row.tuples().first()
+
+    async def for_projects(
+        self, project_slugs: frozenset[str], live: bool
+    ) -> list[tuple[SessionRow, ProjectRow, PersonRow]]:
+        states = [s.value for s in LIVE]
+        condition = SessionRow.state.in_(states) if live else SessionRow.state.not_in(states)
+        rows = await self.db.execute(
+            select(SessionRow, ProjectRow, PersonRow)
+            .join(ProjectRow, ProjectRow.id == SessionRow.project_id)
+            .join(PersonRow, PersonRow.id == SessionRow.person_id)
+            .where(ProjectRow.slug.in_(project_slugs), condition)
+            .order_by(SessionRow.created_at.desc())
+            .limit(200)
+        )
+        return list(rows.tuples().all())
+
+    async def set(self, session_id: uuid.UUID, **values: Any) -> None:
+        await self.db.execute(update(SessionRow).where(SessionRow.id == session_id).values(**values))
