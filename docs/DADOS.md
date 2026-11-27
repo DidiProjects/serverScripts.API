@@ -180,8 +180,9 @@ CREATE TABLE egress_events (
     bytes_out   BIGINT NOT NULL DEFAULT 0,
     bytes_in    BIGINT NOT NULL DEFAULT 0,
     files       INTEGER,                          -- git push: quantidade de arquivos
+    commits     INTEGER,                          -- git push: quantidade de commits
     decision    TEXT NOT NULL CHECK (decision IN ('allowed', 'blocked')),
-    block_reason TEXT                             -- 'method', 'denied', 'auth' (camada de saída)
+    block_reason TEXT                             -- 'method', 'denied', 'auth'; git: 'not linked', 'read only', 'data file', 'file size', 'push size', 'upstream'
 );
 CREATE INDEX egress_events_session_day ON egress_events (session_id, at);
 
