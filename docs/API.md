@@ -153,7 +153,10 @@ do projeto, e movidas ao destino no fim, depois de conferir o `sha256`. Evento `
 - Não há campo de memória: cada núcleo traz `limits.memory_mb_per_cpu` (plano, decisão 12.22), e a
   resposta mostra o total em `memory_mb`.
 - `mode`: `scheduled` (exige `start`, garantido) ou `asap`.
-- `packages`: opcional; se ausente, usa a lista do projeto.
+- `packages`: opcional, por runtime; o que não vier usa a lista do projeto (ou a padrão). Com algum pacote,
+  a sessão começa em `preparing`: o job de preparação roda antes, e o IDE só sobe depois dele. Falha em
+  pacote não impede a sessão: ela segue com `preparation.failed` (`[{runtime, package, reason}]`).
+  Nomes inválidos (ou que um instalador leria como opção) respondem `422` com `packages`.
 - Não há campo de internet: vem do projeto (`internet_access`, só o admin muda; plano, decisão
   12.24). A resposta mostra `internet`, e o portal avisa antes de abrir uma sessão com internet.
   Pacotes funcionam sempre, pelos espelhos internos.

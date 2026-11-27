@@ -45,6 +45,9 @@ class Settings(BaseSettings):
     JUPYTERHUB_API_TOKEN_FILE: str = "/run/secrets/hub_api_token"  # noqa: S105  (a path)
     JUPYTERHUB_PUBLIC_URL: str = ""
 
+    # Package preparations' status and logs, written by the platform (INFRA prep.sh), read-only here.
+    PREP_LOGS_DIR: str = "/srv/exec/prep-logs"
+
     STORAGE_GATEWAY_SOCKET: str = "/run/storage-gateway/gw.sock"
 
     OPENBAO_ADDR: str = ""

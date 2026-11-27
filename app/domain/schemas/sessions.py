@@ -28,6 +28,19 @@ class Queue(BaseModel):
     reason: str | None = None
 
 
+class FailedPackage(BaseModel):
+    runtime: str
+    package: str
+    reason: str
+
+
+class Preparation(BaseModel):
+    state: Literal["running", "done", "partial", "failed"]
+    total: int | None = None
+    installed: int | None = None
+    failed: list[FailedPackage]
+
+
 class Session(BaseModel):
     id: uuid.UUID
     project: ProjectRef
@@ -41,7 +54,7 @@ class Session(BaseModel):
     state: str
     end_reason: str | None
     queue: Queue | None
-    preparation: None = None  # package preparation arrives in 3.5
+    preparation: Preparation | None = None
     starts_at: datetime | None
     ends_at: datetime | None
     open_url: str | None
