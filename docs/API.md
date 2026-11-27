@@ -34,6 +34,9 @@ Convenções:
 }
 ```
 
+`projects` são os grupos `exec-proj-<slug>` do token que existem como projeto ativo. Em `limits`,
+`booked_this_week_hours` e `fair_share` entram com as sessões (fase 3); até lá não vêm.
+
 ---
 
 ## 2. Projetos e arquivos

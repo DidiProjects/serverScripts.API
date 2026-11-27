@@ -28,6 +28,10 @@ class Settings(BaseSettings):
     AUTHENTIK_API_TOKEN_FILE: str = ""
     ADMIN_GROUP: str = "serverscripts:admin"
 
+    # Memory each core carries (decision 12.22): the platform's NODE_MEMORY_MB / NODE_CPUS. Fixed
+    # by the platform, so it is configuration here, not an admin setting.
+    SESSION_MEMORY_MB_PER_CPU: int = 2457
+
     SLURMRESTD_URL: str = "http://slurmrestd:6820"
     SLURM_JWT_KEY_FILE: str = "/run/secrets/jwt_key"
     SLURM_OPERATOR_USER: str = "scripts-api"
