@@ -14,6 +14,7 @@ from app.domain.schemas.files import (
 )
 from app.integrations.storage_gateway.port import StorageGateway
 from app.repositories.people import PeopleRepository
+from app.repositories.sessions import SessionRepository
 from app.services.audit import AuditService
 from app.services.files import FileService
 
@@ -21,7 +22,7 @@ router = APIRouter(prefix="/v1/projects/{slug}/files", tags=["files"])
 
 
 def service(db: Db, gateway: Annotated[StorageGateway, Depends(get_storage_gateway)]) -> FileService:
-    return FileService(gateway, PeopleRepository(db), AuditService(db))
+    return FileService(gateway, PeopleRepository(db), AuditService(db), SessionRepository(db))
 
 
 Files = Annotated[FileService, Depends(service)]
