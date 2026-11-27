@@ -157,6 +157,10 @@ do projeto, e movidas ao destino no fim, depois de conferir o `sha256`. Evento `
 - Não há campo de internet: vem do projeto (`internet_access`, só o admin muda; plano, decisão
   12.24). A resposta mostra `internet`, e o portal avisa antes de abrir uma sessão com internet.
   Pacotes funcionam sempre, pelos espelhos internos.
+- Por enquanto só `asap` (`scheduled` responde `422 invalid_request` até a fase 4). Ler uma sessão
+  (`GET /v1/sessions/{id}`) a atualiza pelo hub e pelo Slurm até o worker reconciliar em segundo
+  plano (3.4). `503 platform_unavailable` se o hub não aceitar; a sessão termina como `failed` e a
+  tranca fica livre.
 - `201` com a sessão. Erros: `409 slot_taken`, `409 project_locked`, `422 limit_exceeded`,
   `422 weekly_hours_exceeded`, `422 too_many_sessions`.
 

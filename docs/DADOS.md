@@ -113,7 +113,8 @@ CREATE TABLE sessions (
     usage_avg_cpus    NUMERIC(5,2),
     created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
     CHECK (state <> 'ended' OR ended_at IS NOT NULL),
-    CHECK ((state = 'ended') = (end_reason IS NOT NULL)),
+    CHECK (state <> 'ended' OR end_reason IS NOT NULL),
+    CHECK (end_reason IS NULL OR state IN ('ending', 'ended')),  -- ending já tem o motivo
     -- Tranca: uma sessão viva por projeto em qualquer instante (decisão 12.12)
     CONSTRAINT sessions_project_lock EXCLUDE USING gist (project_id WITH =, period WITH &&)
         WHERE (state NOT IN ('ended', 'cancelled'))

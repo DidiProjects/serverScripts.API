@@ -61,7 +61,9 @@ contrato confere que os campos usados existem.
 | `stop(user, server)` | `DELETE /hub/api/users/{user}/servers/{server}` |
 
 **Autenticação:** `Authorization: token <JUPYTERHUB_API_TOKEN>`, token de serviço com os escopos
-`servers`, `read:users`, `read:servers` e `admin:servers`.
+`servers`, `read:users`, `read:servers`, `admin:servers` e `admin:server_state` (o `job_id` do
+batchspawner só aparece no estado do servidor). A pessoa é criada no hub no primeiro uso
+(`POST /users/{user}`, `409` = já existe).
 
 **Contrato com a plataforma:** o `jupyterhub_config.py` do serverScripts.INFRA precisa ler esses
 `user_options` e passá-los ao batchspawner (`#SBATCH --cpus-per-task`, `--time`, `--reservation`,
