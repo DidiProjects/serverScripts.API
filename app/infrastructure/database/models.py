@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Any, ClassVar
 
 from sqlalchemy import BigInteger, DateTime, ForeignKey, Text
-from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy.dialects.postgresql import INET, JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -69,3 +69,21 @@ class AdminSettingRow(Base):
     value: Mapped[Any] = mapped_column(JSONB)
     updated_at: Mapped[datetime] = mapped_column(server_default="now()")
     updated_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("people.id"))
+
+
+class AuditEventRow(Base):
+    """Insert only: the app's role has no UPDATE or DELETE here (migration 0001)."""
+
+    __tablename__ = "audit_events"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    at: Mapped[datetime] = mapped_column(server_default="now()")
+    actor_kind: Mapped[str]
+    actor_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    action: Mapped[str]
+    project_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    target_kind: Mapped[str | None]
+    target_ref: Mapped[str | None]
+    size_bytes: Mapped[int | None] = mapped_column(BigInteger)
+    details: Mapped[Any | None] = mapped_column(JSONB)
+    ip: Mapped[str | None] = mapped_column(INET)
