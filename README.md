@@ -44,15 +44,20 @@ authentik) · httpx · pytest com Postgres real · ruff · imagem Docker publica
 python -m venv .venv && . .venv/bin/activate
 pip install -r requirements-dev.txt
 docker compose -f compose.dev.yml up -d db          # Postgres local em 127.0.0.1:5433
+alembic upgrade head                                  # esquema e limites iniciais (DATABASE_URL)
 uvicorn app.main:app --reload --port 8010             # API
 ruff check . && ruff format --check .                 # lint
-TEST_DATABASE_URL=postgresql+asyncpg://scripts:dev@localhost:5433/scripts pytest   # suíte completa
+docker compose -f compose.dev.yml exec db createdb -U scripts scripts_test   # uma vez
+TEST_DATABASE_URL=postgresql+asyncpg://scripts:dev@localhost:5433/scripts_test pytest   # suíte completa
 ```
+
+Os testes de migração descem o banco de teste até o zero: `TEST_DATABASE_URL` nunca aponta para o
+banco de desenvolvimento.
 
 A imagem de produção também sobe localmente: `docker compose -f compose.dev.yml --profile api up -d --build`
 (API em `127.0.0.1:8010`).
 
-Chegam nos próximos PRs da fase 0: `.env.example`, `alembic upgrade head` e `python -m app.worker`.
+Chegam nos próximos PRs: `.env.example` e `python -m app.worker`.
 
 Em desenvolvimento, Slurm, JupyterHub, `storage-gateway`, OpenBao e authentik são **dublês**
 (`tests/fakes/`), ligados por `INTEGRATIONS_MODE=fake`. A integração com os serviços reais é

@@ -217,7 +217,10 @@ CREATE TABLE events_outbox (
 
 - A aplicação conecta com o papel `scripts_app`: `SELECT, INSERT, UPDATE, DELETE` em tudo, **exceto**
   `audit_events`, onde só tem `SELECT, INSERT`.
-- As migrações rodam com `scripts_owner`, usado só no deploy.
+- As migrações rodam com `scripts_owner`, usado só no deploy, pela própria imagem
+  (`alembic upgrade head`). O papel `scripts_app` é criado antes pelo bootstrap do banco (serverScripts.INFRA,
+  fase 5.1); a migração concede os privilégios quando ele existe, então um banco de desenvolvimento
+  sem ele também migra.
 
 ## 3. Retenção dos próprios registros
 
