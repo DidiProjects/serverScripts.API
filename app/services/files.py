@@ -20,6 +20,10 @@ class AlreadyExists(AppError):
     code, status, title = "already_exists", 409, "Já existe"
 
 
+class OffsetMismatch(AppError):
+    code, status, title = "offset_mismatch", 409, "A parte não continua de onde o envio parou"
+
+
 class StorageUnavailable(AppError):
     code, status, title = "platform_unavailable", 503, "Plataforma indisponível"
 
@@ -35,6 +39,8 @@ def refused(error: GatewayRefused) -> AppError:
             return InvalidPath()
         case "forbidden":
             return Forbidden("O sistema de arquivos não permite essa operação.")
+        case "offset_mismatch":
+            return OffsetMismatch()
         case "no_space" | "too_large":
             return QuotaExceeded()
     log.error("storage-gateway failed", extra={"code": error.code})

@@ -75,7 +75,15 @@ async def db_sessions(database) -> AsyncIterator[async_sessionmaker[AsyncSession
     engine = create_async_engine(database)
     async with engine.begin() as connection:
         # DELETE, not TRUNCATE ... CASCADE: that would empty admin_settings too (updated_by).
-        for table in ("audit_events", "sessions", "package_lists", "project_members", "projects", "people"):
+        for table in (
+            "audit_events",
+            "uploads",
+            "sessions",
+            "package_lists",
+            "project_members",
+            "projects",
+            "people",
+        ):
             await connection.execute(text(f"DELETE FROM {table}"))  # noqa: S608
     yield async_sessionmaker(engine, expire_on_commit=False)
     await engine.dispose()
