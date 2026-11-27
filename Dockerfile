@@ -11,6 +11,9 @@ RUN --mount=type=cache,target=/root/.cache/pip \
     pip install --timeout 120 --retries 10 -r requirements.txt
 
 COPY app ./app
+# Migrations run from this image too, as the owner role at deploy (alembic upgrade head).
+COPY alembic.ini ./
+COPY alembic ./alembic
 
 # The INFRA Compose runs it read-only with cap_drop ALL; nothing here needs root.
 RUN useradd --system --uid 10001 --no-create-home scripts
