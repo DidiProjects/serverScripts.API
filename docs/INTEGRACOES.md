@@ -140,15 +140,22 @@ alcança `kv/projects/*` e `kv/clients/*`.
 
 ## 6. git-gateway (`integrations/git_gateway`)
 
-API própria do serviço do serverScripts.INFRA:
+API própria do serviço do serverScripts.INFRA (PR 3.3), em `GIT_GATEWAY_URL`
+(`http://git-gateway:8083`, `control_net`), com `Authorization: Bearer <GIT_GATEWAY_TOKEN_FILE>`:
 
-| Operação | Uso |
+| Operação | Chamada |
 |---|---|
-| `link(project, url, mode)` | confere se a credencial da plataforma alcança o repositório; registra o vínculo |
-| `unlink(project, url)` | |
-| `limits()` | tamanho máximo de push e extensões recusadas, para mostrar no front |
+| `link(project, url, mode)` | `PUT /v1/links/<slug>/<dono>/<repo>` com `{"mode": "read" \| "read_write"}`. `200`; `422 unreachable` se a credencial da plataforma (GitHub App) não alcança o repositório: a API devolve isso ao membro como "instale o app da plataforma nesse repositório" |
+| `unlink(project, url)` | `DELETE /v1/links/<slug>/<dono>/<repo>`: `204`, `404` se não havia; o espelho do projeto é apagado |
+| `links(project)` | `GET /v1/links/<slug>`: `{"<dono>/<repo>": "<mode>"}` (reconciliação com `project_repos`) |
+| `limits()` / `set_limits(...)` | `GET` / `PUT /v1/limits`: `{"max_file_bytes", "max_push_bytes", "blocked_extensions": [".csv", ...]}`; padrão 2 MB, 10 MB e as extensões de dados mais comuns |
 
-Os registros de `pull` e `push` chegam por `POST /internal/egress/events`.
+Só repositórios do GitHub (`url` = `https://github.com/<dono>/<repo>`). O gateway guarda os vínculos
+dele; `project_repos` continua sendo a fonte, e a API reaplica o que faltar.
+
+Os registros de `fetch` e `push` chegam por `POST /internal/egress/events` (`source: "git"`,
+`destination: "github.com/<dono>/<repo>"`, com `files` e `commits` do push; motivos `not linked`,
+`read only`, `data file`, `file size`, `push size`, `upstream`).
 
 ---
 
