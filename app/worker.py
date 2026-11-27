@@ -15,15 +15,19 @@ from dataclasses import dataclass
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.v1.integrations import get_hub, get_slurm
 from app.core.config import get_settings, read_secret
 from app.core.logging import configure, get_logger
 from app.infrastructure.database.session import _sessions
 from app.integrations.authentik.client import AuthentikClient
 from app.integrations.authentik.port import Authentik
+from app.integrations.jupyterhub.port import Hub
+from app.integrations.slurm.port import Slurm
 from app.repositories.people import PeopleRepository
 from app.repositories.projects import ProjectRepository
 from app.repositories.settings import SettingsRepository
 from app.services.members import IdNumbering, MemberSync
+from app.services.sessions import build_session_service, reconcile
 
 log = get_logger(__name__)
 
@@ -62,6 +66,13 @@ def sync_members_task(authentik: Authentik) -> Task:
     return Task("sync_members", 300, run)
 
 
+def reconcile_jobs_task(hub: Hub, slurm: Slurm) -> Task:
+    async def run(db: AsyncSession) -> object:
+        return await reconcile(build_session_service(db, hub, slurm))
+
+    return Task("reconcile_jobs", 10, run)
+
+
 async def _loop(task: Task) -> None:
     while True:
         try:
@@ -76,7 +87,7 @@ async def main() -> None:
     settings = get_settings()
     configure(settings.LOG_LEVEL)
     authentik = AuthentikClient(settings.AUTHENTIK_API_URL, read_secret(settings.AUTHENTIK_API_TOKEN_FILE))
-    tasks = [sync_members_task(authentik)]
+    tasks = [sync_members_task(authentik), reconcile_jobs_task(get_hub(), get_slurm())]
     log.info("worker started", extra={"tasks": [t.name for t in tasks]})
     await asyncio.gather(*(_loop(task) for task in tasks))
 

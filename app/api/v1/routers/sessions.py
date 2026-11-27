@@ -5,15 +5,10 @@ from fastapi import APIRouter, Depends, Query
 
 from app.api.v1.dependencies import CurrentPerson, Db, require_member
 from app.api.v1.integrations import get_hub, get_slurm
-from app.core.config import get_settings
 from app.domain.schemas.sessions import Session, SessionList, SessionRequest
 from app.integrations.jupyterhub.port import Hub
 from app.integrations.slurm.port import Slurm
-from app.repositories.people import PeopleRepository
-from app.repositories.sessions import SessionRepository
-from app.repositories.settings import SettingsRepository
-from app.services.audit import AuditService
-from app.services.sessions import SessionService
+from app.services.sessions import SessionService, build_session_service
 
 router = APIRouter(prefix="/v1/sessions", tags=["sessions"])
 
@@ -21,17 +16,7 @@ router = APIRouter(prefix="/v1/sessions", tags=["sessions"])
 def service(
     db: Db, hub: Annotated[Hub, Depends(get_hub)], slurm: Annotated[Slurm, Depends(get_slurm)]
 ) -> SessionService:
-    settings = get_settings()
-    return SessionService(
-        SessionRepository(db),
-        PeopleRepository(db),
-        SettingsRepository(db),
-        AuditService(db),
-        hub,
-        slurm,
-        settings.SESSION_MEMORY_MB_PER_CPU,
-        settings.JUPYTERHUB_PUBLIC_URL,
-    )
+    return build_session_service(db, hub, slurm)
 
 
 Sessions = Annotated[SessionService, Depends(service)]
