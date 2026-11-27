@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.errors import InvalidRequest, NotFound, QuotaExceeded
 from app.core.principal import Person
 from app.infrastructure.database.models import ProjectRow, UploadRow
+from app.integrations.openbao.client import KeyStore
 from app.integrations.storage_gateway.port import GatewayRefused, StorageGateway
 from app.repositories.people import PeopleRepository
 from app.services.audit import Actor, AuditService, path_hash
@@ -41,12 +42,27 @@ def destination(metadata: str | None) -> str:
 
 class UploadService:
     def __init__(
-        self, db: AsyncSession, gateway: StorageGateway, people: PeopleRepository, audit: AuditService
+        self,
+        db: AsyncSession,
+        gateway: StorageGateway,
+        people: PeopleRepository,
+        audit: AuditService,
+        keys: KeyStore,
     ):
         self.db = db
         self.gateway = gateway
         self.people = people
         self.audit = audit
+        self.keys = keys
+
+    # The project's key goes with every call: the gateway opens an encrypted project only for it.
+    async def _call(self, op: str, slug: str, username: str, **fields):
+        return await self.gateway.call(op, slug, username, key=await self.keys.get(slug), **fields)
+
+    async def _append(self, slug: str, username: str, upload_id: str, offset: int, data: bytes) -> int:
+        return await self.gateway.append(
+            slug, username, upload_id, offset, data, key=await self.keys.get(slug)
+        )
 
     async def _person_id(self, person: Person) -> uuid.UUID:
         row = await self.people.by_username(person.username)
@@ -66,7 +82,7 @@ class UploadService:
         person_id = await self._person_id(person)
         upload_id = uuid.uuid4()
         try:
-            await self.gateway.call(
+            await self._call(
                 "upload_open",
                 project.slug,
                 person.username,
@@ -103,9 +119,7 @@ class UploadService:
     async def status(self, project: ProjectRow, person: Person, upload_id: uuid.UUID) -> tuple[int, int]:
         upload = await self._own(project, person, upload_id)
         try:
-            reply = await self.gateway.call(
-                "upload_status", project.slug, person.username, upload_id=str(upload_id)
-            )
+            reply = await self._call("upload_status", project.slug, person.username, upload_id=str(upload_id))
         except GatewayRefused as error:
             raise refused(error) from None
         return reply["offset"], upload.length
@@ -118,15 +132,11 @@ class UploadService:
         if offset + len(data) > upload.length:
             raise InvalidRequest("A parte passa do tamanho declarado.")
         try:
-            new_offset = await self.gateway.append(
-                project.slug, person.username, str(upload_id), offset, data
-            )
+            new_offset = await self._append(project.slug, person.username, str(upload_id), offset, data)
             if new_offset < upload.length:
                 return new_offset
-            done = await self.gateway.call(
-                "upload_commit", project.slug, person.username, upload_id=str(upload_id)
-            )
-            usage = await self.gateway.call("usage", project.slug, person.username)
+            done = await self._call("upload_commit", project.slug, person.username, upload_id=str(upload_id))
+            usage = await self._call("usage", project.slug, person.username)
         except GatewayRefused as error:
             raise refused(error) from None
         await self.db.execute(
@@ -147,7 +157,7 @@ class UploadService:
     async def abort(self, project: ProjectRow, person: Person, upload_id: uuid.UUID) -> None:
         await self._own(project, person, upload_id)
         try:
-            await self.gateway.call("upload_abort", project.slug, person.username, upload_id=str(upload_id))
+            await self._call("upload_abort", project.slug, person.username, upload_id=str(upload_id))
         except GatewayRefused as error:
             raise refused(error) from None
         await self.db.execute(delete(UploadRow).where(UploadRow.id == upload_id))

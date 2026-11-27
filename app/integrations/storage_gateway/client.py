@@ -7,6 +7,11 @@ import httpx
 from app.integrations.storage_gateway.port import GatewayRefused
 
 
+def _key(key: str | None) -> dict[str, str]:
+    """An encrypted project's key, which the gateway opens the project with for this call only."""
+    return {"X-Project-Key": key} if key else {}
+
+
 class StorageGatewayClient:
     def __init__(self, socket_path: str, transport: httpx.AsyncBaseTransport | None = None) -> None:
         self.http = httpx.AsyncClient(
@@ -25,15 +30,22 @@ class StorageGatewayClient:
             raise GatewayRefused(str(body.get("error", "io_error")))
         return body
 
-    async def call(self, op: str, project: str, person: str, **fields: Any) -> dict[str, Any]:
-        response = await self.http.post(f"/v1/{op}", json={"project": project, "person": person, **fields})
+    async def call(
+        self, op: str, project: str, person: str, key: str | None = None, **fields: Any
+    ) -> dict[str, Any]:
+        response = await self.http.post(
+            f"/v1/{op}", json={"project": project, "person": person, **fields}, headers=_key(key)
+        )
         return self._reply(response)
 
-    async def append(self, project: str, person: str, upload_id: str, offset: int, data: bytes) -> int:
+    async def append(
+        self, project: str, person: str, upload_id: str, offset: int, data: bytes, key: str | None = None
+    ) -> int:
         response = await self.http.post(
             "/v1/upload_append",
             params={"project": project, "person": person, "upload_id": upload_id, "offset": offset},
             content=data,
+            headers=_key(key),
         )
         return int(self._reply(response)["offset"])
 
