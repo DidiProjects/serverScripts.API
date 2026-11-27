@@ -37,6 +37,28 @@ assinado com a chave de `SLURM_JWT_KEY_FILE`, `sun` = username, `exp` = agora + 
 chamada em `integrations/slurm/jwt.py`. As chamadas "(operador)" e as reservas usam o usuário
 `scripts-api` da fila (AdminLevel=Operator, sem poder submeter jobs; serverScripts.INFRA PR 1.6).
 
+**Preparação de pacotes** (serverScripts.INFRA PR 3.6, `images/slurm/prep.sh`): `submit` como a
+pessoa, com `partition: prep`, `qos: normal`, `account: proj-<slug>`, `cpus_per_task` e
+`time_limit` de `prep.limits`, `current_working_directory: /tmp`,
+`standard_output: /srv/exec/prep-logs/<slug>/<sessão>.log`, script
+`#!/bin/bash\nexec /usr/local/libexec/exec/prep.sh` e no `environment`:
+
+| Variável | Valor |
+|---|---|
+| `PREP_PROJECT` | slug do projeto |
+| `PREP_SESSION` | id da sessão (nome do arquivo de status) |
+| `PREP_IDE` | `jupyter`, `rstudio` ou `vscode` |
+| `PREP_R`, `PREP_PYTHON`, `PREP_NODE` | a lista de cada runtime, separada por espaço (`six==1.17.0`, `left-pad@1.3.0`; R sem versão) |
+
+O progresso e o resultado ficam em `/srv/exec/prep-logs/<slug>/<sessão>.json`, reescrito a cada
+pacote: `{"state": "running" | "done" | "partial" | "failed", "total", "installed", "failed":
+[{"runtime", "package", "reason"}]}` (`reason`: `invalid name`, `installer failed`, `timed out`,
+`<runtime> is not in this IDE`). A API lê esse arquivo (montagem só leitura de `prep-logs`) a
+cada evento do job e na reconciliação; o fim do job vem pelo evento de `EpilogSlurmctld`. Job que
+termina sem `.json` com `state` final (tempo esgotado, nó perdido) conta como `failed`. A pasta
+`prep-logs/<slug>/` (dono `root`, grupo `exec-proj-<slug>`, `2770`) é criada junto com a pasta do
+projeto.
+
 **Sucesso se julga pelo corpo, não pelo status.** Medido no serverScripts.INFRA (PR 1.4): com um
 token inválido, `GET /slurm/v0.0.45/ping/` responde **HTTP 200** e o controlador aparece como não
 respondendo no corpo. O cliente confere `errors` (e, no ping, `responding`) em toda resposta.
