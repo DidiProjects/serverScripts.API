@@ -93,3 +93,40 @@ async def test_the_audit_has_hashes_never_names(client, files_project, db_sessio
     assert [r[0] for r in rows] == ["file.folder_created", "file.deleted"]
     assert all(r[1] == "file" and len(r[2]) == 64 for r in rows)
     assert "salarios" not in json.dumps([list(map(str, r)) for r in rows])
+
+
+async def test_another_person_s_running_session_blocks_rename_move_delete_not_uploads(
+    client, files_project, db_sessions
+):
+    await client.post("/v1/projects/painel/files/folders", json={"path": "dados"}, headers=bearer(*ANA))
+    async with db_sessions() as db:
+        await db.execute(
+            text(
+                "INSERT INTO sessions (project_id, person_id, ide, cpus, memory_mb, hours, mode, state,"
+                " period, packages) SELECT p.id, pe.id, 'jupyter', 1, 2457, 1, 'asap', 'ready',"
+                " tstzrange(now(), now() + interval '1 hour'), '{}' FROM projects p, people pe"
+                " WHERE p.slug = 'painel' AND pe.username = 'bia'"
+            )
+        )
+        await db.commit()
+    for path, body in (
+        ("rename", {"path": "dados", "new_name": "d2"}),
+        ("move", {"paths": ["dados"], "to": ""}),
+        ("delete", {"paths": ["dados"]}),
+    ):
+        refused = await client.post(f"/v1/projects/painel/files/{path}", json=body, headers=bearer(*ANA))
+        assert (refused.status_code, refused.json()["code"], refused.json()["by"]) == (
+            409,
+            "project_in_use",
+            "Bia",
+        )
+    # Folders and uploads go on; and the session's own person is not blocked by herself.
+    assert (
+        await client.post("/v1/projects/painel/files/folders", json={"path": "novos"}, headers=bearer(*ANA))
+    ).status_code == 201
+    bia = await client.post(
+        "/v1/projects/painel/files/rename",
+        json={"path": "novos", "new_name": "n2"},
+        headers=bearer("bia", ANA[1]),
+    )
+    assert bia.status_code == 200

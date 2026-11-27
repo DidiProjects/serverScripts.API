@@ -103,3 +103,16 @@ class SessionRepository:
             .order_by(SessionRow.created_at)
         )
         return list(rows.tuples().all())
+
+    async def running_by_other(self, project_id: uuid.UUID, username: str) -> PersonRow | None:
+        """The person of a session running in the project (its job started) who is not `username`."""
+        return await self.db.scalar(
+            select(PersonRow)
+            .join(SessionRow, SessionRow.person_id == PersonRow.id)
+            .where(
+                SessionRow.project_id == project_id,
+                SessionRow.state.in_(["starting", "ready", "ending"]),
+                PersonRow.username != username,
+            )
+            .limit(1)
+        )

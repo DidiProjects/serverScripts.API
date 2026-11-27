@@ -4,13 +4,14 @@ hash and counts, never a name."""
 
 from datetime import UTC, datetime
 
-from app.core.errors import AppError, Forbidden, InvalidPath, NotFound, QuotaExceeded
+from app.core.errors import AppError, Forbidden, InvalidPath, NotFound, ProjectInUse, QuotaExceeded
 from app.core.logging import get_logger
 from app.core.principal import Person
 from app.domain.schemas.files import FileItem, FileListing
 from app.infrastructure.database.models import ProjectRow
 from app.integrations.storage_gateway.port import GatewayRefused, StorageGateway
 from app.repositories.people import PeopleRepository
+from app.repositories.sessions import SessionRepository
 from app.services.audit import Actor, AuditService, path_hash
 
 log = get_logger(__name__)
@@ -48,10 +49,28 @@ def refused(error: GatewayRefused) -> AppError:
 
 
 class FileService:
-    def __init__(self, gateway: StorageGateway, people: PeopleRepository, audit: AuditService) -> None:
+    def __init__(
+        self,
+        gateway: StorageGateway,
+        people: PeopleRepository,
+        audit: AuditService,
+        sessions: SessionRepository,
+    ) -> None:
         self.gateway = gateway
         self.people = people
         self.audit = audit
+        self.sessions = sessions
+
+    async def _not_in_another_session(self, project: ProjectRow, person: Person) -> None:
+        """Decision 12.17: while someone else's session runs in the project, the others may still
+        upload and make folders, but not rename, move or delete what that session may be using."""
+        other = await self.sessions.running_by_other(project.id, person.username)
+        if other is not None:
+            raise ProjectInUse(
+                "Outra pessoa está com uma sessão neste projeto; envios continuam, mas renomear, mover"
+                " e apagar esperam o fim dela.",
+                by=other.display_name or other.username,
+            )
 
     async def _call(self, op: str, project: ProjectRow, person: Person, **fields):
         try:
@@ -91,15 +110,18 @@ class FileService:
         await self._audit(person, "file.folder_created", project, [path])
 
     async def rename(self, project: ProjectRow, person: Person, path: str, new_name: str) -> None:
+        await self._not_in_another_session(project, person)
         await self._call("rename", project, person, path=path, new_name=new_name)
         await self._audit(person, "file.renamed", project, [path])
 
     async def move(self, project: ProjectRow, person: Person, paths: list[str], to: str) -> int:
+        await self._not_in_another_session(project, person)
         reply = await self._call("move", project, person, paths=paths, to=to)
         await self._audit(person, "file.moved", project, paths)
         return reply.get("moved", len(paths))
 
     async def delete(self, project: ProjectRow, person: Person, paths: list[str]) -> int:
+        await self._not_in_another_session(project, person)
         reply = await self._call("delete", project, person, paths=paths)
         await self._audit(person, "file.deleted", project, paths)
         return reply.get("deleted", len(paths))
