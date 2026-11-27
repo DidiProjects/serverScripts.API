@@ -1,0 +1,85 @@
+"""scripts-worker: the periodic tasks (docs/ARQUITETURA.md, section 6), one process.
+
+Each task runs under a Postgres advisory lock of its own, so a second worker replica stays idle
+instead of doing the work twice. A task that fails is logged (its type only) and tried again at
+its next interval; it never stops the others.
+
+    python -m app.worker
+"""
+
+import asyncio
+import zlib
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import get_settings, read_secret
+from app.core.logging import configure, get_logger
+from app.infrastructure.database.session import _sessions
+from app.integrations.authentik.client import AuthentikClient
+from app.integrations.authentik.port import Authentik
+from app.repositories.people import PeopleRepository
+from app.repositories.projects import ProjectRepository
+from app.repositories.settings import SettingsRepository
+from app.services.members import IdNumbering, MemberSync
+
+log = get_logger(__name__)
+
+
+@dataclass(frozen=True)
+class Task:
+    name: str
+    interval_seconds: int
+    run: Callable[[AsyncSession], Awaitable[object]]
+
+    @property
+    def lock_key(self) -> int:
+        return zlib.crc32(f"scripts-worker:{self.name}".encode())
+
+
+async def run_once(task: Task, db: AsyncSession) -> bool:
+    """Runs the task if no other worker holds its lock; True when it ran."""
+    got = await db.scalar(text("SELECT pg_try_advisory_xact_lock(:key)"), {"key": task.lock_key})
+    if not got:
+        return False
+    await task.run(db)
+    await db.commit()
+    return True
+
+
+def sync_members_task(authentik: Authentik) -> Task:
+    settings = get_settings()
+    numbering = IdNumbering(settings.AUTHENTIK_UID_START_NUMBER, settings.AUTHENTIK_GID_START_NUMBER)
+
+    async def run(db: AsyncSession) -> object:
+        sync = MemberSync(
+            authentik, ProjectRepository(db), PeopleRepository(db), SettingsRepository(db), numbering
+        )
+        return await sync.run()
+
+    return Task("sync_members", 300, run)
+
+
+async def _loop(task: Task) -> None:
+    while True:
+        try:
+            async with _sessions()() as db:
+                await run_once(task, db)
+        except Exception as error:
+            log.error("task failed", extra={"task": task.name, "error_type": type(error).__name__})
+        await asyncio.sleep(task.interval_seconds)
+
+
+async def main() -> None:
+    settings = get_settings()
+    configure(settings.LOG_LEVEL)
+    authentik = AuthentikClient(settings.AUTHENTIK_API_URL, read_secret(settings.AUTHENTIK_API_TOKEN_FILE))
+    tasks = [sync_members_task(authentik)]
+    log.info("worker started", extra={"tasks": [t.name for t in tasks]})
+    await asyncio.gather(*(_loop(task) for task in tasks))
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
