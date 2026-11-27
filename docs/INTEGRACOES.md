@@ -75,9 +75,16 @@ projeto. `internet: true` marca o job para o firewall do nó abrir o `egress-pro
 
 ## 3. storage-gateway (`integrations/storage_gateway`)
 
-HTTP sobre socket unix (`httpx.AsyncHTTPTransport(uds=...)`). Cada chamada diz **como quem** agir
-(`uid`, `gid`, grupos) e **em qual projeto**; o gateway confere que o uid é membro do grupo do
-projeto antes de qualquer coisa.
+HTTP sobre socket unix (`httpx.AsyncHTTPTransport(uds=...)`, `STORAGE_GATEWAY_SOCKET`), como o
+serverScripts.INFRA construiu (PR 4.1): `POST /v1/<op>` com `{"project", "person", ...}` (a pessoa pelo
+username; o gateway resolve uid e grupos pelo `sssd` e confere que é membro do grupo do projeto antes
+de qualquer coisa), resposta `{"ok": true, ...}` ou `{"ok": false, "error": "<código>"}`. O
+`upload_append` leva os bytes no corpo e `project`, `person`, `upload_id`, `offset` na query.
+
+Códigos do gateway e o que a API responde: `not_found` e `not_member` → `404` (o segundo só aparece se
+o `sssd` ainda não viu um membro novo do authentik); `exists` → `409 already_exists`;
+`invalid_path` → `422 invalid_path`; `forbidden` → `403`; `no_space` → `413 quota_exceeded`; o resto
+→ `503 platform_unavailable`.
 
 | Operação | Observação |
 |---|---|

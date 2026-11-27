@@ -17,13 +17,14 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.api.v1.dependencies import get_verifier
-from app.api.v1.integrations import get_hub, get_prep_status, get_slurm
+from app.api.v1.integrations import get_hub, get_prep_status, get_slurm, get_storage_gateway
 from app.core.auth import TokenVerifier
 from app.infrastructure.database.session import get_db
 from app.main import create_app
 from tests.fakes.jupyterhub import FakeHub
 from tests.fakes.prep_status import FakePrepStatus
 from tests.fakes.slurm import FakeSlurm
+from tests.fakes.storage_gateway import FakeStorageGateway
 
 DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
 ISSUER = "https://auth.test/application/o/serverscripts/"
@@ -126,6 +127,13 @@ async def add_project(db_sessions, slug, name=None, kind="team", gid=None, state
                 {"u": f"{slug}-member-{n}", "uid": next(_uids), "slug": slug},
             )
         await session.commit()
+
+
+@pytest.fixture
+def storage(app) -> FakeStorageGateway:
+    gateway = FakeStorageGateway()
+    app.dependency_overrides[get_storage_gateway] = lambda: gateway
+    return gateway
 
 
 @pytest.fixture
