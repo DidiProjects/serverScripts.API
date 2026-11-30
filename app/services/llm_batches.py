@@ -20,6 +20,7 @@ from app.infrastructure.database.models import ClientRow, LlmBatchRow
 from app.integrations.llm_files import BatchFiles
 from app.integrations.slurm.port import JobSpec, Slurm, SlurmError
 from app.services.audit import Actor, AuditService
+from app.services.webhooks import enqueue
 
 log = get_logger(__name__)
 MAX_ITEMS = 5000
@@ -169,4 +170,15 @@ class LlmBatches:
         if not values:
             return False
         await self.db.execute(update(LlmBatchRow).where(LlmBatchRow.id == batch.id).values(**values))
+        if values.get("state") in TERMINAL:
+            client = await self.db.scalar(select(ClientRow).where(ClientRow.id == batch.client_id))
+            data = {
+                "batch_id": str(batch.id),
+                "state": values["state"],
+                "items_done": values.get("items_done", batch.items_done),
+                "items_total": batch.items_total,
+            }
+            await enqueue(
+                self.db, batch.client_id, batch.callback_url or client.callback_url, "batch.finished", data
+            )
         return True

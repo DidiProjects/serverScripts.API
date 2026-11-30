@@ -8,21 +8,15 @@ import jwt
 import pytest
 from sqlalchemy import text
 
-from app.api.v1.dependencies import get_service_verifier
-from app.core.auth import ServiceVerifier
 from app.domain.availability import align_up
-from tests.conftest import ADMIN_GROUP, KEY, bearer
+from tests.conftest import ADMIN_GROUP, KEY, SERVICES_ISSUER, bearer
+from tests.conftest import AUDIENCE_SERVICES as AUDIENCE
 
-SERVICES_ISSUER = "https://auth.test/application/o/serverscripts-services/"
-AUDIENCE = "serverscripts-services"
 ADMIN = {"username": "root", "groups": [ADMIN_GROUP], "mfa": True}
 ANA = ("ana", ["exec-proj-painel"])
 
 
-@pytest.fixture(autouse=True)
-def services(app):
-    verifier = ServiceVerifier(SERVICES_ISSUER, AUDIENCE, key_for=lambda _token: KEY.public_key())
-    app.dependency_overrides[get_service_verifier] = lambda: verifier
+pytestmark = pytest.mark.usefixtures("services")
 
 
 def service(client_id="linkedinho", audience=AUDIENCE) -> dict[str, str]:

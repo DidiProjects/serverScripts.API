@@ -229,6 +229,7 @@ ganchos aceleram; a reconciliação garante.
 | `close_projects` | 1 min | termina encerramentos de projeto que ficaram em `closing` (chave, depois arquivos) |
 | `sync_repos` | 5 min | reaplica no `git-gateway` os vínculos de `project_repos` que ele não tem (ou tem em outro modo) |
 | `follow_batches` | 30 s | lotes de IA pelo job: `running`, `preempted` (job voltou para a fila), tempo de IA somado entre execuções (passou de `max_ai_minutes`: cancela, `timed_out`), fim (`done` com todas as respostas) |
+| `webhooks` | 30 s | `reservation.started` das reservas que começaram e entrega dos webhooks pendentes, assinados, com espera crescente |
 | `sync_members` | 5 min | membros dos grupos `exec-proj-*` no authentik → `project_members` |
 | `ingest_egress` | contínuo | consome os registros da camada de saída; alerta de volume (seção 9) |
 | `retention` | 1 h | aviso `retention.warn_days` antes de `expires_at`, um por data (`retention_warned_at`); na data, encerra como um membro faria (chave, depois arquivos), com motivo `retention`, salvo se houver sessão aberta, na fila ou agendada. Uma sessão que começa ou termina empurra `expires_at` para `agora + retention.days` e limpa o aviso |

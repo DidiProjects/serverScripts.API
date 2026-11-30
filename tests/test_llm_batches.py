@@ -8,21 +8,15 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from sqlalchemy import text
 
-from app.api.v1.integrations import get_batch_files
 from app.integrations.llm_files import BatchFilesOnDisk, parse_results
 from app.services.audit import AuditService
 from app.services.llm_batches import LlmBatches
-from tests.fakes.llm_files import FakeBatchFiles
-from tests.test_reservations import register, service, services  # noqa: F401  (fixture)
+from tests.test_reservations import register, service
 
 ITEMS = [{"id": "vaga-1", "prompt": "Resuma a vaga 1"}, {"id": "vaga-2", "prompt": "Resuma a vaga 2"}]
 
 
-@pytest.fixture
-def files(app) -> FakeBatchFiles:
-    store = FakeBatchFiles()
-    app.dependency_overrides[get_batch_files] = lambda: store
-    return store
+pytestmark = pytest.mark.usefixtures("services")
 
 
 async def follow(db_sessions, slurm, files, at):

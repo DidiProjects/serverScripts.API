@@ -19,6 +19,7 @@ from app.integrations.slurm.client import SlurmClient
 from app.integrations.slurm.port import Slurm
 from app.integrations.storage_gateway.client import StorageGatewayClient
 from app.integrations.storage_gateway.port import StorageGateway
+from app.integrations.webhook_sender import HttpSender, Sender
 
 
 @lru_cache
@@ -82,3 +83,20 @@ def get_git_gateway() -> GitGateway:
 @lru_cache
 def get_batch_files() -> BatchFiles:
     return BatchFilesOnDisk(get_settings().LLM_DIR)
+
+
+@lru_cache
+def get_client_secrets() -> KeyStore:
+    """The services' callback secrets, kv/clients/<id> (roadmap 8.3)."""
+    settings = get_settings()
+    return OpenBaoKeyStore(
+        settings.OPENBAO_ADDR,
+        settings.OPENBAO_ROLE_ID,
+        read_secret(settings.OPENBAO_SECRET_ID_FILE),
+        prefix="clients",
+    )
+
+
+@lru_cache
+def get_webhook_sender() -> Sender:
+    return HttpSender()

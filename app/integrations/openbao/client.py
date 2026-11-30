@@ -35,8 +35,15 @@ class KeyStore(Protocol):
 
 class OpenBaoKeyStore:
     def __init__(
-        self, addr: str, role_id: str, secret_id: str, transport: httpx.AsyncBaseTransport | None = None
+        self,
+        addr: str,
+        role_id: str,
+        secret_id: str,
+        transport: httpx.AsyncBaseTransport | None = None,
+        prefix: str = "projects",
     ):
+        # kv/projects/<slug> (projects' keys) or kv/clients/<id> (services' callback secrets).
+        self.prefix = prefix
         self.role_id = role_id
         self.secret_id = secret_id
         self.http = httpx.AsyncClient(
@@ -58,7 +65,7 @@ class OpenBaoKeyStore:
         return {"X-Vault-Token": self._token}
 
     def _path(self, kind: str, slug: str) -> str:
-        return f"/v1/{MOUNT}/{kind}/projects/{slug}"
+        return f"/v1/{MOUNT}/{kind}/{self.prefix}/{slug}"
 
     async def get(self, slug: str) -> str | None:
         response = await self.http.get(self._path("data", slug), headers=await self._auth())
