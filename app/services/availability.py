@@ -139,3 +139,28 @@ class AvailabilityService:
         ]
         holds += window_holds((await self.settings.all()).get("llm.window"), start, end)
         return free_through(node_cpus, holds, cpus, start, end)
+
+    async def can_reserve(
+        self, cpus: int, start: datetime, end: datetime, now: datetime | None = None
+    ) -> bool:
+        """Whether a service may hold `cpus` cores from `start` to `end`: the node's cores minus
+        reservations (booked sessions, other services, the AI window), running jobs and the slack
+        scheduling always leaves free (ARQUITETURA 8.1)."""
+        now = now or datetime.now(UTC)
+        limits = await self.settings.all()
+        try:
+            node_cpus = await self.slurm.partition_cpus(SESSION_PARTITION)
+            reservations = await self.slurm.reservations()
+            jobs = await self.slurm.list_jobs()
+        except SlurmError as error:
+            log.warning("reservation: slurm unavailable", extra={"error": str(error)})
+            raise PlatformUnavailable("Não foi possível consultar a agenda agora; tente de novo.") from None
+        holds = [Hold(r.start, r.end, r.cpus, "reservation") for r in reservations if r.end > now]
+        holds += [
+            Hold(now, job.end_time, job.cpus, "job")
+            for job in jobs
+            if job.state in HOLDING and job.cpus and job.end_time and job.end_time > now
+        ]
+        holds += window_holds(limits.get("llm.window"), start, end)
+        slack = limits["schedule.reserve_slack"]["cpus"]
+        return free_through(node_cpus - slack, holds, cpus, start, end)

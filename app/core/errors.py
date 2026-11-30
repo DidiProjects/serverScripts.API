@@ -94,6 +94,12 @@ class RepoUnreachable(AppError):
     code, status, title = "repo_unreachable", 422, "Repositório fora do alcance da plataforma"
 
 
+class ServiceQuotaExceeded(QuotaExceeded):
+    """A service's reservation past its weekly hours (API.md section 5)."""
+
+    status = 422
+
+
 class ServerPaused(AppError):
     code, status, title = "server_paused", 503, "Servidor pausado"
 

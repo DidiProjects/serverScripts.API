@@ -237,9 +237,9 @@ Com `state = ready`: `open_url` (link do JupyterHub para "Voltar ao IDE"), `ends
 
 | Rota | Uso |
 |---|---|
-| `GET /v1/reservations` | reservas do serviço (admin vê todas) |
-| `POST /v1/reservations` | `{ "start", "end", "cpus" }` (a memória vem com os núcleos). Valida cota, antecedência, duração, conflito com reservas e sessões marcadas, folga mínima. `409 reservation_conflict`, `422 quota_exceeded` |
-| `DELETE /v1/reservations/{id}` | cancela |
+| `GET /v1/reservations` | reservas ativas do próprio serviço (token de *client credentials*; serviço cadastrado e ativo, senão `403`) |
+| `POST /v1/reservations` | `{ "start", "end", "cpus" }` (a memória vem com os núcleos), início e fim em blocos de 30 min com a antecedência de `schedule.lead_minutes`, até 24 h. Valida núcleos (`max_reservation_cpus` do serviço, senão o máximo de sessão: `422 limit_exceeded`), horas da semana (`weekly_hours`: `422 quota_exceeded`) e núcleos livres com a folga de agendamento, contra reservas, jobs e a janela da IA (`409 reservation_conflict`). Reserva no Slurm para a conta do serviço (`accounts`), sob a mesma trava do agendamento; some dos períodos livres de todos |
+| `DELETE /v1/reservations/{id}` | cancela (apaga a reserva no Slurm); `204` |
 | `POST /v1/llm/batches` | `{ "items": [{ "id": "…", "prompt": "…" }], "max_ai_minutes": 30, "callback_url": "…" }` |
 | `GET /v1/llm/batches/{id}` | estado, itens processados, interrupções |
 | `GET /v1/llm/batches/{id}/results` | respostas por item |
@@ -330,7 +330,7 @@ arquivo.
 | `DELETE /admin/projects/{slug}` | `{ "confirm": "<slug>" }`: encerra o projeto como em `DELETE /v1/projects/{slug}`, com motivo `admin` |
 | `PUT /admin/package-defaults/{runtime}` | `{ "packages": [...] }`: a lista padrão (`r`, `python`, `node`) de todo projeto sem lista própria; nomes validados como nas listas do projeto; auditada pela contagem (nomes como `data.table` parecem arquivo para a auditoria). A leitura é `GET /v1/package-defaults` |
 | `GET /admin/images` | as imagens dos IDEs que a plataforma roda (`IDE_IMAGES`, definido pelo Compose do INFRA com as mesmas tags) |
-| `GET /admin/clients`, `PUT /admin/clients/{id}` | serviços externos: classe, cotas, avisos |
+| `GET /admin/clients`, `POST /admin/clients`, `PUT /admin/clients/{id}` | serviços externos: cadastro (`authentik_client_id`, nome, `slurm_account`), classe (`normal`, `fundo`), `weekly_hours`, `max_reservation_cpus`, `state` (`active`, `suspended`); auditado |
 | `GET /admin/llm/batches` | lotes de IA |
 | `GET /admin/audit` | auditoria, mais recente primeiro (`action`, `project`, `before` = id para paginar, `limit` ≤ 500); alvos de arquivo como hash e tamanho |
 | `GET /admin/egress/events` | saídas e bloqueios, mais recente primeiro (`session_id`, `decision`, `before`, `limit`): sessão, projeto, pessoa, origem, destino, método, bytes, `changes` (arquivos de um push, contagem), commits, motivo do bloqueio. Acima de `egress.alert_bytes_per_day` enviados por uma sessão num dia (UTC), um alerta só: evento `admin.egress_alert` e auditoria `egress.alert` |

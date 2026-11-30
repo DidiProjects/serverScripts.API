@@ -85,9 +85,17 @@ class Slurm(Protocol):
         ...
 
     async def create_reservation(
-        self, name: str, user: str, start: datetime, minutes: int, cpus: int, partition: str
+        self,
+        name: str,
+        user: str | None,
+        start: datetime,
+        minutes: int,
+        cpus: int,
+        partition: str,
+        account: str | None = None,
     ) -> None:
-        """Cores of `partition`'s nodes held for `user` alone from `start`, as the operator."""
+        """Cores of `partition`'s nodes held for `user` alone (a session) or for a Slurm `account`
+        (an external service) from `start`, as the operator."""
         ...
 
     async def delete_reservation(self, name: str) -> None:

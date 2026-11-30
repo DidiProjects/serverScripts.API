@@ -67,12 +67,19 @@ class FakeSlurm:
         return self.node_cpus.get(partition, 0)
 
     async def create_reservation(
-        self, name: str, user: str, start: datetime, minutes: int, cpus: int, partition: str
+        self,
+        name: str,
+        user: str | None,
+        start: datetime,
+        minutes: int,
+        cpus: int,
+        partition: str,
+        account: str | None = None,
     ) -> None:
         if self.refuse_reservations:
             raise SlurmError("slurmrestd POST /reservation -> 200 2016: Requested nodes are busy")
         self.reservation_list.append(Reservation(name, start, start + timedelta(minutes=minutes), cpus))
-        self.reservation_users[name] = user
+        self.reservation_users[name] = user or f"account:{account}"
 
     async def delete_reservation(self, name: str) -> None:
         self.reservation_list = [r for r in self.reservation_list if r.name != name]
