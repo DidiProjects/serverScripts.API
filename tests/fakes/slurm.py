@@ -2,7 +2,7 @@ import itertools
 from dataclasses import replace
 from datetime import datetime, timedelta
 
-from app.integrations.slurm.port import JobInfo, JobSpec, Reservation, SlurmError
+from app.integrations.slurm.port import JobInfo, JobSpec, JobUsage, Reservation, SlurmError
 
 
 class FakeSlurm:
@@ -18,6 +18,7 @@ class FakeSlurm:
         self.refuse_reservations = False
         self.time_limits: dict[int, int] = {}
         self.comments: dict[int, str] = {}
+        self.usage: dict[int, JobUsage] = {}
 
     async def submit(self, job: JobSpec, as_user: str) -> int:
         job_id = next(self._ids)
@@ -81,6 +82,9 @@ class FakeSlurm:
         if job_id not in self.jobs:
             raise SlurmError(f"slurmrestd POST /job/{job_id} -> 200 2017: Invalid job id specified")
         self.comments[job_id] = comment
+
+    async def job_usage(self, job_id: int) -> JobUsage | None:
+        return self.usage.get(job_id)
 
     def set_state(self, job_id: int, state: str, **changes) -> None:
         spec, user, info = self.jobs[job_id]

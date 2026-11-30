@@ -12,9 +12,10 @@ from typing import Any
 import httpx
 
 from app.integrations.slurm.jwt import slurm_token
-from app.integrations.slurm.port import JobInfo, JobSpec, Reservation, SlurmError
+from app.integrations.slurm.port import JobInfo, JobSpec, JobUsage, Reservation, SlurmError
 
 API = "/slurm/v0.0.45"
+DB_API = "/slurmdb/v0.0.45"
 
 
 def _number(value: Any) -> int | None:
@@ -54,6 +55,25 @@ def _job(raw: dict[str, Any]) -> JobInfo:
     )
 
 
+def _usage(raw: dict[str, Any]) -> JobUsage | None:
+    """slurmdbd's job: CPU time over elapsed time, and the largest step's peak memory (the
+    consumed TRES "mem", in bytes). A job still being accounted (no elapsed time or no steps)
+    gives None."""
+    time = raw.get("time") or {}
+    elapsed = _number(time.get("elapsed")) or 0
+    total = time.get("total") or {}
+    cpu_seconds = (_number(total.get("seconds")) or 0) + (_number(total.get("microseconds")) or 0) / 1e6
+    steps = raw.get("steps") or []
+    if elapsed <= 0 or not steps:
+        return None
+    peak = 0
+    for step in steps:
+        for tres in ((step.get("tres") or {}).get("consumed") or {}).get("max") or []:
+            if tres.get("type") == "mem":
+                peak = max(peak, _number(tres.get("count")) or 0)
+    return JobUsage(max_memory_mb=peak // (1024 * 1024), avg_cpus=round(cpu_seconds / elapsed, 2))
+
+
 class SlurmClient:
     def __init__(
         self,
@@ -68,10 +88,12 @@ class SlurmClient:
             base_url=base_url.rstrip("/"), timeout=httpx.Timeout(15.0, connect=5.0), transport=transport
         )
 
-    async def _call(self, method: str, path: str, as_user: str, json: Any = None, params: Any = None) -> dict:
+    async def _call(
+        self, method: str, path: str, as_user: str, json: Any = None, params: Any = None, db: bool = False
+    ) -> dict:
         response = await self.http.request(
             method,
-            API + path,
+            (DB_API if db else API) + path,
             json=json,
             params=params,
             headers={"X-SLURM-USER-NAME": as_user, "X-SLURM-USER-TOKEN": slurm_token(self.key, as_user)},
@@ -182,6 +204,16 @@ class SlurmClient:
     async def set_comment(self, job_id: int, comment: str) -> None:
         # The call and body the INFRA queue test makes for the idle notice.
         await self._call("POST", f"/job/{job_id}", self.operator, json={"comment": comment})
+
+    async def job_usage(self, job_id: int) -> JobUsage | None:
+        try:
+            reply = await self._call("GET", f"/job/{job_id}", self.operator, db=True)
+        except SlurmError as error:
+            if "not found" in str(error).lower() or "2017" in str(error):
+                return None
+            raise
+        jobs = reply.get("jobs") or []
+        return _usage(jobs[0]) if jobs else None
 
     async def close(self) -> None:
         await self.http.aclose()

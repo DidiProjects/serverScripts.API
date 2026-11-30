@@ -49,6 +49,11 @@ class Preparation(BaseModel):
     failed: list[FailedPackage]
 
 
+class Usage(BaseModel):
+    max_memory_mb: int
+    avg_cpus: float
+
+
 class Idle(BaseModel):
     minutes: int
     warn_at: int
@@ -73,6 +78,8 @@ class Session(BaseModel):
     ends_at: datetime | None
     open_url: str | None
     idle: Idle | None = None
+    usage: Usage | None = None
+    oversized: bool | None = None
 
 
 class SessionList(BaseModel):

@@ -31,7 +31,13 @@ from app.repositories.projects import ProjectRepository
 from app.repositories.settings import SettingsRepository
 from app.services.idle import IdleCheck
 from app.services.members import IdNumbering, MemberSync
-from app.services.sessions import build_session_service, end_warnings, reconcile, start_scheduled
+from app.services.sessions import (
+    build_session_service,
+    end_warnings,
+    reconcile,
+    start_scheduled,
+    usage_report,
+)
 from app.services.storage import ProjectStorage
 
 log = get_logger(__name__)
@@ -99,6 +105,13 @@ def idle_check_task(hub: Hub, slurm: Slurm, activity: JobActivity) -> Task:
     return Task("idle_check", 60, run)
 
 
+def usage_report_task(hub: Hub, slurm: Slurm) -> Task:
+    async def run(db: AsyncSession) -> object:
+        return await usage_report(build_session_service(db, hub, slurm))
+
+    return Task("usage_report", 60, run)
+
+
 def reconcile_jobs_task(hub: Hub, slurm: Slurm) -> Task:
     async def run(db: AsyncSession) -> object:
         return await reconcile(build_session_service(db, hub, slurm))
@@ -125,6 +138,7 @@ async def main() -> None:
         project_storage_task(get_key_store(), get_storage_gateway()),
         start_scheduled_task(get_hub(), get_slurm()),
         end_warnings_task(get_hub(), get_slurm()),
+        usage_report_task(get_hub(), get_slurm()),
         idle_check_task(get_hub(), get_slurm(), get_job_activity()),
         reconcile_jobs_task(get_hub(), get_slurm()),
     ]

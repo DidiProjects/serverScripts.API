@@ -181,3 +181,18 @@ class SessionRepository:
             .order_by(SessionRow.created_at)
         )
         return list(rows.tuples().all())
+
+    async def usage_due(self, since: datetime) -> list[SessionRow]:
+        """Ended sessions with a job whose usage is still unknown, ended after `since`."""
+        rows = await self.db.scalars(
+            select(SessionRow)
+            .where(
+                SessionRow.state == "ended",
+                SessionRow.slurm_job_id.is_not(None),
+                SessionRow.usage_max_mem_mb.is_(None),
+                SessionRow.ended_at > since,
+            )
+            .order_by(SessionRow.ended_at)
+            .limit(100)
+        )
+        return list(rows)

@@ -30,8 +30,9 @@ from app.core.logging import get_logger
 from app.core.principal import Person
 from app.domain.availability import align_up
 from app.domain.packages import invalid_names, normalized
-from app.domain.schemas.sessions import Idle, ProjectRef, Queue, Session, SessionRequest
+from app.domain.schemas.sessions import Idle, ProjectRef, Queue, Session, SessionRequest, Usage
 from app.domain.session_state import TERMINAL, EndReason, Event, InvalidTransition, State, next_state
+from app.domain.usage import oversized
 from app.infrastructure.database.models import PersonRow, ProjectRow, SessionRow
 from app.integrations.jupyterhub.port import Hub, HubError
 from app.integrations.mail.port import Mailer
@@ -69,6 +70,8 @@ SHOWN_ZONE = timezone(timedelta(hours=-3))
 _FAILED = {"FAILED", "NODE_FAIL", "BOOT_FAIL", "OUT_OF_MEMORY"}
 # Warnings before a session's end, in minutes (ARQUITETURA, section 6); the 30 one also e-mails.
 END_WARNINGS = (30, 5)
+# How long after its end a session's usage is still looked for in accounting.
+USAGE_WINDOW = timedelta(hours=24)
 
 
 class SessionService:
@@ -639,6 +642,7 @@ class SessionService:
         idle_rules: tuple[int, int] | None = None,
     ) -> Session:
         state = State(session.state)
+        known = session.usage_max_mem_mb is not None and session.usage_avg_cpus is not None
         return Session(
             id=session.id,
             project=ProjectRef(slug=project.slug, name=project.name),
@@ -660,6 +664,14 @@ class SessionService:
             else None,
             idle=Idle(minutes=session.idle_minutes, warn_at=idle_rules[0], end_at=idle_rules[1])
             if state is State.READY and session.idle_minutes and idle_rules
+            else None,
+            usage=Usage(max_memory_mb=session.usage_max_mem_mb, avg_cpus=float(session.usage_avg_cpus))
+            if known
+            else None,
+            oversized=oversized(
+                session.cpus, session.memory_mb, float(session.usage_avg_cpus), session.usage_max_mem_mb
+            )
+            if known
             else None,
         )
 
@@ -719,6 +731,29 @@ async def start_scheduled(service: SessionService, now: datetime | None = None) 
                 extra={"session": str(session.id), "error_type": type(error).__name__},
             )
     return started
+
+
+async def usage_report(service: SessionService, now: datetime | None = None) -> int:
+    """Real usage of the sessions that ended (roadmap 5.3), from accounting, which slurmdbd may
+    get some time after the job: retried every round for USAGE_WINDOW, then left unknown."""
+    now = now or datetime.now(UTC)
+    recorded = 0
+    for session in await service.sessions.usage_due(now - USAGE_WINDOW):
+        try:
+            usage = await service.slurm.job_usage(session.slurm_job_id)
+        except SlurmError as error:
+            log.warning("usage not read", extra={"error_type": type(error).__name__})
+            break
+        if usage is None:
+            continue
+        await service.sessions.set(
+            session.id,
+            usage_max_mem_mb=usage.max_memory_mb,
+            usage_avg_cpus=Decimal(str(usage.avg_cpus)),
+        )
+        recorded += 1
+    await service.sessions.db.commit()
+    return recorded
 
 
 async def end_warnings(service: SessionService, now: datetime | None = None) -> int:
