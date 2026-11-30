@@ -46,6 +46,15 @@ root no `slurmd` grava a cada 30 s, para cada job de sessão, `ACTIVITY_DIR/<job
 montada só leitura na API (`ACTIVITY_DIR`, padrão `/srv/exec/activity`). Arquivo ausente, pela
 metade ou fora desse formato conta como sem amostra. O agente é do serverScripts.INFRA (pendente).
 
+**Lotes de IA** (`integrations/llm_files.py`, roadmap 8.2; plano, seção 5.9): a pasta do lote é
+`LLM_DIR/<lote>/` (padrão `/srv/exec/llm`), fora dos projetos. A API grava `items.jsonl` (uma linha
+`{"id", "prompt"}` por item) antes de submeter; o job (`/usr/local/libexec/exec/llm-batch.sh`, do
+serverScripts.INFRA, com `LLM_BATCH=<lote>` no ambiente, sem rede e sem pasta de projeto) acrescenta
+`results.jsonl` (uma linha `{"id", "response"}` por item) e, ao voltar depois de uma preempção, pula
+os ids já respondidos. Linha pela metade é ignorada. `submit` como `LLM_SLURM_USER`, partição `llm`,
+QoS `fundo`, conta do serviço, `cpus_per_task` = `LLM_CPUS` (a memória do modelo vem com os núcleos),
+`time_limit` = `max_ai_minutes`, saída em `<lote>/job.log`.
+
 **Preparação de pacotes** (serverScripts.INFRA PR 3.6, `images/slurm/prep.sh`): `submit` como a
 pessoa, com `partition: prep`, `qos: normal`, `account: proj-<slug>`, `cpus_per_task` e
 `time_limit` de `prep.limits`, `current_working_directory: /tmp`,

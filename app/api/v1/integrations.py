@@ -10,6 +10,7 @@ from app.integrations.git_gateway.port import GitGateway
 from app.integrations.job_activity import JobActivity, JobActivityFiles
 from app.integrations.jupyterhub.client import HubClient
 from app.integrations.jupyterhub.port import Hub
+from app.integrations.llm_files import BatchFiles, BatchFilesOnDisk
 from app.integrations.mail.client import LogMailer, SmtpMailer
 from app.integrations.mail.port import Mailer
 from app.integrations.openbao.client import KeyStore, OpenBaoKeyStore
@@ -76,3 +77,8 @@ def get_event_broker() -> EventBroker:
 def get_git_gateway() -> GitGateway:
     settings = get_settings()
     return GitGatewayClient(settings.GIT_GATEWAY_URL, read_secret(settings.GIT_GATEWAY_TOKEN_FILE))
+
+
+@lru_cache
+def get_batch_files() -> BatchFiles:
+    return BatchFilesOnDisk(get_settings().LLM_DIR)

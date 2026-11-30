@@ -16,6 +16,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.integrations import (
+    get_batch_files,
     get_git_gateway,
     get_hub,
     get_job_activity,
@@ -32,6 +33,7 @@ from app.integrations.authentik.port import Authentik
 from app.integrations.git_gateway.port import GitGateway
 from app.integrations.job_activity import JobActivity
 from app.integrations.jupyterhub.port import Hub
+from app.integrations.llm_files import BatchFiles
 from app.integrations.openbao.client import KeyStore
 from app.integrations.slurm.port import Slurm
 from app.integrations.storage_gateway.port import StorageGateway
@@ -41,6 +43,7 @@ from app.repositories.repos import RepoRepository
 from app.repositories.settings import SettingsRepository
 from app.services.audit import AuditService
 from app.services.idle import IdleCheck
+from app.services.llm_batches import LlmBatches
 from app.services.members import IdNumbering, MemberSync
 from app.services.notifications import Notifier
 from app.services.project_close import ProjectClosing, close_projects
@@ -153,6 +156,15 @@ def sync_repos_task(gateway: GitGateway) -> Task:
     return Task("sync_repos", 300, run)
 
 
+def follow_batches_task(slurm: Slurm, files: BatchFiles) -> Task:
+    async def run(db: AsyncSession) -> object:
+        settings = get_settings()
+        service = LlmBatches(db, slurm, files, AuditService(db), settings.LLM_SLURM_USER, settings.LLM_CPUS)
+        return await service.follow()
+
+    return Task("follow_batches", 30, run)
+
+
 def reconcile_jobs_task(hub: Hub, slurm: Slurm) -> Task:
     async def run(db: AsyncSession) -> object:
         return await reconcile(build_session_service(db, hub, slurm))
@@ -180,6 +192,7 @@ async def main() -> None:
         close_projects_task(get_key_store(), get_storage_gateway()),
         retention_task(get_key_store(), get_storage_gateway()),
         sync_repos_task(get_git_gateway()),
+        follow_batches_task(get_slurm(), get_batch_files()),
         start_scheduled_task(get_hub(), get_slurm()),
         end_warnings_task(get_hub(), get_slurm()),
         usage_report_task(get_hub(), get_slurm()),
