@@ -156,3 +156,37 @@ class UploadRow(Base):
     path_hash: Mapped[str]
     created_at: Mapped[datetime] = mapped_column(server_default="now()")
     expires_at: Mapped[datetime]
+
+
+class ClientRow(Base):
+    __tablename__ = "clients"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default="gen_random_uuid()"
+    )
+    authentik_client_id: Mapped[str] = mapped_column(Text, unique=True)
+    name: Mapped[str]
+    slurm_account: Mapped[str]
+    client_class: Mapped[str] = mapped_column("class", server_default="normal")
+    weekly_hours: Mapped[Decimal | None] = mapped_column(Numeric(5, 1))
+    max_reservation_cpus: Mapped[int | None]
+    llm_minutes_per_batch: Mapped[int | None]
+    callback_url: Mapped[str | None]
+    callback_secret_ref: Mapped[str | None]
+    state: Mapped[str] = mapped_column(server_default="active")
+
+
+class ReservationRow(Base):
+    __tablename__ = "reservations"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default="gen_random_uuid()"
+    )
+    client_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("clients.id"))
+    kind: Mapped[str]
+    period: Mapped[Any] = mapped_column(TSTZRANGE)
+    cpus: Mapped[int]
+    memory_mb: Mapped[int]
+    slurm_reservation: Mapped[str]
+    state: Mapped[str]
+    created_at: Mapped[datetime] = mapped_column(server_default="now()")

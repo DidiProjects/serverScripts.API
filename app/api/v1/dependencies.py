@@ -12,12 +12,13 @@ from typing import Annotated
 from fastapi import Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth import TokenVerifier
+from app.core.auth import ServiceVerifier, TokenVerifier
 from app.core.config import get_settings
 from app.core.errors import Forbidden, NotFound, Unauthorized
 from app.core.principal import Person
-from app.infrastructure.database.models import ProjectRow
+from app.infrastructure.database.models import ClientRow, ProjectRow
 from app.infrastructure.database.session import get_db
+from app.repositories.clients import ClientRepository
 from app.repositories.projects import ProjectRepository
 
 Db = Annotated[AsyncSession, Depends(get_db)]
@@ -67,3 +68,24 @@ async def require_admin(person: CurrentPerson) -> Person:
 
 MemberProject = Annotated[ProjectRow, Depends(require_member)]
 Admin = Annotated[Person, Depends(require_admin)]
+
+
+@lru_cache
+def get_service_verifier() -> ServiceVerifier:
+    settings = get_settings()
+    return ServiceVerifier(settings.SERVICES_ISSUER, settings.SCRIPTS_SERVICES_AUDIENCE)
+
+
+async def current_client(
+    request: Request, db: Db, verifier: Annotated[ServiceVerifier, Depends(get_service_verifier)]
+) -> ClientRow:
+    """An external service registered and active (roadmap 8.1); 403 otherwise."""
+    caller = await verifier.client(_bearer(request))
+    request.scope.setdefault("state", {})["principal"] = caller
+    row = await ClientRepository(db).by_authentik_id(caller.client_id)
+    if row is None or row.state != "active":
+        raise Forbidden("Serviço não cadastrado ou suspenso.")
+    return row
+
+
+CurrentClient = Annotated[ClientRow, Depends(current_client)]

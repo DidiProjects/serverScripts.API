@@ -24,7 +24,7 @@ Padrão para todos:
 | `set_cpus(id, cpus, as_user)` | `POST /slurm/v0.0.45/job/{id}` com `cpus_per_task` e `minimum_cpus`, job pendente da pessoa |
 | `update_job(id, hold)` | `POST /slurm/v0.0.45/job/{id}` |
 | `cancel(id, as_user)` | `DELETE /slurm/v0.0.45/job/{id}` |
-| `create_reservation(name, user, start, minutes, cpus, partition)` | `POST /slurm/v0.0.45/reservation` (operador) com `name`, `users`, `node_list` (os nós da partição), `core_count`, `start_time`, `duration` em minutos: o corpo do passo 6 do teste da fila do INFRA |
+| `create_reservation(name, user, start, minutes, cpus, partition, account)` | `POST /slurm/v0.0.45/reservation` (operador) com `name`, `users` (sessão) ou `accounts` (serviço externo; não verificado contra o Slurm real), `node_list` (os nós da partição), `core_count`, `start_time`, `duration` em minutos: o corpo do passo 6 do teste da fila do INFRA |
 | `delete_reservation(name)` | `DELETE /slurm/v0.0.45/reservation/{name}` (operador); reserva inexistente não é erro |
 | `reservations()` | `GET /slurm/v0.0.45/reservations/` (operador): nome, início, fim, `core_count` |
 | `partition_cpus(partition)` | `GET /slurm/v0.0.45/nodes/` (operador): soma dos `cpus` dos nós da partição |

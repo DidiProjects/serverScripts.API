@@ -139,3 +139,31 @@ class AuditRecord(BaseModel):
     target_ref: str | None
     size_bytes: int | None
     details: dict[str, Any] | None
+
+
+class ClientView(BaseModel):
+    id: uuid.UUID
+    authentik_client_id: str
+    name: str
+    slurm_account: str
+    client_class: str
+    weekly_hours: float | None
+    max_reservation_cpus: int | None
+    state: str
+
+
+class ClientCreate(BaseModel):
+    authentik_client_id: str = Field(min_length=1, max_length=200)
+    name: str = Field(min_length=1, max_length=120)
+    slurm_account: str = Field(pattern=r"^[a-z][a-z0-9_-]{1,39}$")
+    client_class: Literal["normal", "fundo"] = "normal"
+    weekly_hours: float | None = Field(default=None, gt=0, le=168)
+    max_reservation_cpus: int | None = Field(default=None, gt=0, le=256)
+
+
+class ClientChange(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    client_class: Literal["normal", "fundo"] | None = None
+    weekly_hours: float | None = Field(default=None, gt=0, le=168)
+    max_reservation_cpus: int | None = Field(default=None, gt=0, le=256)
+    state: Literal["active", "suspended"] | None = None

@@ -13,7 +13,7 @@ from typing import Any
 import jwt
 
 from app.core.errors import Unauthorized
-from app.core.principal import Person
+from app.core.principal import Person, ServiceClient
 
 ALGORITHMS = ["RS256", "ES256"]
 LEEWAY_SECONDS = 30
@@ -64,3 +64,31 @@ class TokenVerifier:
             mfa="mfa" in amr if isinstance(amr, list) else False,
             is_admin=self.admin_group in groups_set,
         )
+
+
+class ServiceVerifier:
+    """Client-credentials tokens of authentik's services provider (docs/ARQUITETURA.md, 4.1): the
+    client is the token's `azp` (authentik's client id)."""
+
+    def __init__(self, issuer: str, audience: str, key_for: KeyResolver | None = None):
+        self._people = TokenVerifier(issuer, audience, "", key_for)
+        self.issuer, self.audience = issuer, audience
+
+    async def client(self, token: str) -> ServiceClient:
+        try:
+            key = await asyncio.to_thread(self._people._key_for, token)
+            claims = jwt.decode(
+                token,
+                key,
+                algorithms=ALGORITHMS,
+                audience=self.audience,
+                issuer=self.issuer,
+                leeway=LEEWAY_SECONDS,
+                options={"require": ["exp", "iat", "iss", "aud"]},
+            )
+        except (jwt.PyJWTError, OSError) as error:
+            raise Unauthorized("Token de serviço inválido ou expirado.") from error
+        client_id = claims.get("azp") or claims.get("client_id")
+        if not isinstance(client_id, str) or not client_id:
+            raise Unauthorized("Token de serviço sem azp.")
+        return ServiceClient(client_id=client_id)

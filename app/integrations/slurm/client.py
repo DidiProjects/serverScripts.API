@@ -169,13 +169,21 @@ class SlurmClient:
         return [node for node in reply.get("nodes") or [] if partition in (node.get("partitions") or [])]
 
     async def create_reservation(
-        self, name: str, user: str, start: datetime, minutes: int, cpus: int, partition: str
+        self,
+        name: str,
+        user: str | None,
+        start: datetime,
+        minutes: int,
+        cpus: int,
+        partition: str,
+        account: str | None = None,
     ) -> None:
         # The body the INFRA queue test sends (step 6): cores on the partition's nodes, one person.
         nodes = ",".join(node["name"] for node in await self._partition_nodes(partition))
+        holder = {"users": [user]} if user else {"accounts": [account]}
         body = {
             "name": name,
-            "users": [user],
+            **holder,
             "node_list": nodes,
             "core_count": {"set": True, "number": cpus},
             "start_time": {"set": True, "number": int(start.timestamp())},

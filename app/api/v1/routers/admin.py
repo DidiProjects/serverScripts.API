@@ -20,6 +20,9 @@ from app.domain.schemas.admin import (
     ClassChange,
     ClassesChange,
     ClassLimit,
+    ClientChange,
+    ClientCreate,
+    ClientView,
     EgressRecord,
     IdeImage,
     ProjectChange,
@@ -32,12 +35,14 @@ from app.integrations.jupyterhub.port import Hub
 from app.integrations.mail.port import Mailer
 from app.integrations.slurm.port import Slurm
 from app.integrations.storage_gateway.port import StorageGateway
+from app.repositories.clients import ClientRepository
 from app.repositories.packages import PackageListRepository
 from app.repositories.people import PeopleRepository
 from app.repositories.projects import ProjectRepository
 from app.services.admin import AdminService
 from app.services.admin_projects import AdminProjects
 from app.services.audit import Actor, AuditService
+from app.services.clients import AdminClients
 from app.services.egress import EgressService
 from app.services.sessions import build_session_service
 
@@ -185,3 +190,40 @@ async def close_project(slug: str, body: CloseRequest, admin: Admin, db: Db, ser
         raise NotFound()
     row = await PeopleRepository(db).by_username(admin.username)
     return await close(service, project, body, Actor("admin", row.id if row else None), "admin")
+
+
+def admin_clients(db: Db) -> AdminClients:
+    return AdminClients(ClientRepository(db), PeopleRepository(db), AuditService(db))
+
+
+Clients = Annotated[AdminClients, Depends(admin_clients)]
+
+
+def _client(row) -> ClientView:
+    return ClientView(
+        id=row.id,
+        authentik_client_id=row.authentik_client_id,
+        name=row.name,
+        slurm_account=row.slurm_account,
+        client_class=row.client_class,
+        weekly_hours=float(row.weekly_hours) if row.weekly_hours is not None else None,
+        max_reservation_cpus=row.max_reservation_cpus,
+        state=row.state,
+    )
+
+
+@router.get("/clients")
+async def clients(admin: Admin, service: Clients) -> list[ClientView]:
+    return [_client(row) for row in await service.list()]
+
+
+@router.post("/clients", status_code=201)
+async def register_client(body: ClientCreate, admin: Admin, service: Clients) -> ClientView:
+    return _client(await service.register(admin, body.model_dump()))
+
+
+@router.put("/clients/{client_id}")
+async def change_client(
+    client_id: uuid.UUID, body: ClientChange, admin: Admin, service: Clients
+) -> ClientView:
+    return _client(await service.change(admin, client_id, body.model_dump(exclude_unset=True)))
