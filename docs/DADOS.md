@@ -40,7 +40,8 @@ CREATE TABLE projects (
     quota_bytes     BIGINT NOT NULL DEFAULT 21474836480,
     -- Internet livre nas sessões (plano, decisão 12.24): só o admin muda, com auditoria.
     internet_access BOOLEAN NOT NULL DEFAULT false,
-    used_bytes      BIGINT NOT NULL DEFAULT 0,    -- atualizado pelo gateway
+    used_bytes      BIGINT NOT NULL DEFAULT 0,    -- o XFS conta; worker project_storage
+    storage_ready_at TIMESTAMPTZ,                 -- chave e pasta cifrada feitas (7.1)
     last_used_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
     expires_at      TIMESTAMPTZ NOT NULL,         -- last_used_at + 30 dias (ou estendido)
     state           TEXT NOT NULL DEFAULT 'active' CHECK (state IN ('active', 'closing', 'closed')),

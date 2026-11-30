@@ -46,6 +46,7 @@ class ProjectRow(Base):
     quota_bytes: Mapped[int] = mapped_column(BigInteger)
     internet_access: Mapped[bool] = mapped_column(server_default="false")
     used_bytes: Mapped[int] = mapped_column(BigInteger, server_default="0")
+    storage_ready_at: Mapped[datetime | None]
     last_used_at: Mapped[datetime] = mapped_column(server_default="now()")
     expires_at: Mapped[datetime]
     state: Mapped[str] = mapped_column(server_default="active")

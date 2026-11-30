@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -78,3 +78,26 @@ class ProjectRepository:
                     ]
                 )
             )
+
+    async def storage_pending(self) -> list[ProjectRow]:
+        """Active projects whose key and encrypted folder are not made yet, oldest first."""
+        rows = await self.db.scalars(
+            select(ProjectRow)
+            .where(ProjectRow.storage_ready_at.is_(None), ProjectRow.state == "active")
+            .order_by(ProjectRow.created_at)
+        )
+        return list(rows)
+
+    async def storage_ready(self) -> list[ProjectRow]:
+        rows = await self.db.scalars(
+            select(ProjectRow).where(ProjectRow.storage_ready_at.is_not(None), ProjectRow.state == "active")
+        )
+        return list(rows)
+
+    async def mark_storage_ready(self, project_id: uuid.UUID, now: datetime) -> None:
+        await self.db.execute(
+            update(ProjectRow).where(ProjectRow.id == project_id).values(storage_ready_at=now)
+        )
+
+    async def set_used_bytes(self, project_id: uuid.UUID, used: int) -> None:
+        await self.db.execute(update(ProjectRow).where(ProjectRow.id == project_id).values(used_bytes=used))

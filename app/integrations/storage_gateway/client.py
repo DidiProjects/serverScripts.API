@@ -49,5 +49,9 @@ class StorageGatewayClient:
         )
         return int(self._reply(response)["offset"])
 
+    async def platform(self, op: str, project: str, key: str | None = None, **fields: Any) -> dict[str, Any]:
+        response = await self.http.post(f"/v1/{op}", json={"project": project, **fields}, headers=_key(key))
+        return self._reply(response)
+
     async def close(self) -> None:
         await self.http.aclose()
