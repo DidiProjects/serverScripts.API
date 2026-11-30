@@ -4,6 +4,7 @@
 from functools import lru_cache
 
 from app.core.config import get_settings, read_secret
+from app.infrastructure.events import EventBroker
 from app.integrations.jupyterhub.client import HubClient
 from app.integrations.jupyterhub.port import Hub
 from app.integrations.mail.client import LogMailer, SmtpMailer
@@ -56,3 +57,8 @@ def get_mailer() -> Mailer:
     return SmtpMailer(
         settings.SMTP_HOST, settings.SMTP_PORT, settings.SMTP_USER, password, settings.MAIL_FROM
     )
+
+
+@lru_cache
+def get_event_broker() -> EventBroker:
+    return EventBroker(get_settings().DATABASE_URL)
