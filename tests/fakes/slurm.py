@@ -1,6 +1,6 @@
 import itertools
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from app.integrations.slurm.port import JobInfo, JobSpec, Reservation, SlurmError
 
@@ -14,6 +14,8 @@ class FakeSlurm:
         self._ids = itertools.count(first_id)
         self.reservation_list: list[Reservation] = []
         self.node_cpus: dict[str, int] = {"ide": 16, "ide-net": 16}
+        self.reservation_users: dict[str, str] = {}
+        self.refuse_reservations = False
 
     async def submit(self, job: JobSpec, as_user: str) -> int:
         job_id = next(self._ids)
@@ -47,6 +49,18 @@ class FakeSlurm:
 
     async def partition_cpus(self, partition: str) -> int:
         return self.node_cpus.get(partition, 0)
+
+    async def create_reservation(
+        self, name: str, user: str, start: datetime, minutes: int, cpus: int, partition: str
+    ) -> None:
+        if self.refuse_reservations:
+            raise SlurmError("slurmrestd POST /reservation -> 200 2016: Requested nodes are busy")
+        self.reservation_list.append(Reservation(name, start, start + timedelta(minutes=minutes), cpus))
+        self.reservation_users[name] = user
+
+    async def delete_reservation(self, name: str) -> None:
+        self.reservation_list = [r for r in self.reservation_list if r.name != name]
+        self.reservation_users.pop(name, None)
 
     def set_state(self, job_id: int, state: str, **changes) -> None:
         spec, user, info = self.jobs[job_id]
