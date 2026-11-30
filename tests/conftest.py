@@ -53,7 +53,8 @@ def token(username="marina", groups=(), mfa=False, key=KEY, **claims) -> str:
         "aud": AUDIENCE,
         "sub": f"sub-{username}",
         "iat": now,
-        "exp": now + 300,
+        # Long enough for tokens built at import time to outlive the whole suite (over 5 min).
+        "exp": now + 3600,
         "preferred_username": username,
         "name": username.title(),
         "email": f"{username}@example.org",
