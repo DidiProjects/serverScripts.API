@@ -33,6 +33,14 @@ class JobInfo:
 
 
 @dataclass(frozen=True)
+class JobUsage:
+    """What an ended job used, from accounting: its peak memory and its average busy cores."""
+
+    max_memory_mb: int
+    avg_cpus: float
+
+
+@dataclass(frozen=True)
 class Reservation:
     """A Slurm reservation: cores held from `start` to `end` (sessions, services, the AI window)."""
 
@@ -86,4 +94,8 @@ class Slurm(Protocol):
 
     async def set_comment(self, job_id: int, comment: str) -> None:
         """The job's comment, as the operator: how the IDE learns of an idle warning."""
+        ...
+
+    async def job_usage(self, job_id: int) -> JobUsage | None:
+        """From slurmdbd, as the operator; None until accounting has the ended job and its steps."""
         ...

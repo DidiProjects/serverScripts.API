@@ -219,7 +219,7 @@ Com `state = ready`: `open_url` (link do JupyterHub para "Voltar ao IDE"), `ends
 | Rota | Uso |
 |---|---|
 | `GET /v1/sessions?state=active` | minhas sessões (ativas, na fila, agendadas) |
-| `GET /v1/sessions?state=past` | histórico, com `usage: { "max_memory_mb": 2150, "avg_cpus": 1.6 }` e `oversized: true` quando pediu bem mais que usou |
+| `GET /v1/sessions?state=past` | histórico, com `usage: { "max_memory_mb": 2150, "avg_cpus": 1.6 }` (do `slurmdbd`, minutos depois do fim) e `oversized: true` quando pediu mais de 1 núcleo e usou menos de um quarto tanto dos núcleos (média) quanto da memória (pico) |
 | `GET /v1/sessions/{id}` | detalhe |
 | `GET /v1/sessions/{id}/progress` | SSE do progresso de subida (repasse do JupyterHub) |
 | `POST /v1/sessions/{id}/extend` | `{ "hours": 1 }`, em passos de `session.extend_step_hours`, só com a sessão aberta (`starting`, `ready`). `409 cannot_extend` com `reason`: `taken` (outra sessão do projeto ou reserva precisa do tempo ou dos núcleos), `not_open`, `scheduled` (sessão marcada termina no horário marcado). `422 limit_exceeded` acima de `session.hours.max` no total |
