@@ -337,7 +337,8 @@ arquivo.
 | `PUT /admin/package-defaults/{runtime}` | `{ "packages": [...] }`: a lista padrão (`r`, `python`, `node`) de todo projeto sem lista própria; nomes validados como nas listas do projeto; auditada pela contagem (nomes como `data.table` parecem arquivo para a auditoria). A leitura é `GET /v1/package-defaults` |
 | `GET /admin/images` | as imagens dos IDEs que a plataforma roda (`IDE_IMAGES`, definido pelo Compose do INFRA com as mesmas tags) |
 | `GET /admin/clients`, `POST /admin/clients`, `PUT /admin/clients/{id}` | serviços externos: cadastro (`authentik_client_id`, nome, `slurm_account`), classe (`normal`, `fundo`), `weekly_hours`, `max_reservation_cpus`, `state` (`active`, `suspended`); auditado |
-| `GET /admin/llm/batches` | lotes de IA |
+| `GET /admin/llm/batches` | lotes de IA, mais recentes primeiro: serviço, estado, itens, tempo de IA, interrupções (nunca itens nem respostas) |
+| `POST /admin/llm/batches/{id}/cancel` | cancela o job e encerra o lote como `cancelled`, com as respostas que já tem; auditado |
 | `GET /admin/audit` | auditoria, mais recente primeiro (`action`, `project`, `before` = id para paginar, `limit` ≤ 500); alvos de arquivo como hash e tamanho |
 | `GET /admin/egress/events` | saídas e bloqueios, mais recente primeiro (`session_id`, `decision`, `before`, `limit`): sessão, projeto, pessoa, origem, destino, método, bytes, `changes` (arquivos de um push, contagem), commits, motivo do bloqueio. Acima de `egress.alert_bytes_per_day` enviados por uma sessão num dia (UTC), um alerta só: evento `admin.egress_alert` e auditoria `egress.alert` |
 

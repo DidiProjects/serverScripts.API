@@ -178,3 +178,16 @@ class ClientChange(BaseModel):
     llm_minutes_per_batch: int | None = Field(default=None, gt=0, le=10_080)
     callback_url: str | None = Field(default=None, pattern=r"^https://[^\s]{4,500}$")
     state: Literal["active", "suspended"] | None = None
+
+
+class AdminBatch(BaseModel):
+    id: uuid.UUID
+    service: str
+    state: str
+    items_total: int
+    items_done: int
+    max_ai_minutes: int
+    ai_seconds_used: int
+    preemptions: int
+    created_at: datetime
+    finished_at: datetime | None

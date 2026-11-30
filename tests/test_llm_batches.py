@@ -132,3 +132,36 @@ def test_the_batch_folder(tmp_path):
             '{"id": "a", "response": "again"}',
         ]
     ) == {"a": "first"}
+
+
+async def test_the_admin_sees_and_cancels_batches(client, fakes, project, files, db_sessions):
+    from tests.conftest import ADMIN_GROUP, bearer
+
+    admin = bearer("root", [ADMIN_GROUP], mfa=True)
+    _, slurm = fakes
+    await register(client)
+    batch = (await client.post("/v1/llm/batches", json={"items": ITEMS}, headers=service())).json()
+    [listed] = (await client.get("/v1/admin/llm/batches", headers=admin)).json()
+    assert (listed["id"], listed["service"], listed["state"], listed["items_total"]) == (
+        batch["id"],
+        "linkedinho",
+        "queued",
+        2,
+    )
+    assert "items" not in listed
+    assert (
+        await client.post(f"/v1/admin/llm/batches/{batch['id']}/cancel", headers=admin)
+    ).status_code == 204
+    [job_id] = slurm.jobs
+    assert slurm.jobs[job_id][2].state == "CANCELLED"
+    assert (await client.get(f"/v1/llm/batches/{batch['id']}", headers=service())).json()[
+        "state"
+    ] == "cancelled"
+    async with db_sessions() as db:
+        assert (
+            await db.scalar(text("SELECT actor_kind FROM audit_events WHERE action = 'llm.batch_cancelled'"))
+            == "admin"
+        )
+    assert (
+        await client.get("/v1/admin/llm/batches", headers=bearer("ana", ["exec-proj-painel"]))
+    ).status_code == 403
