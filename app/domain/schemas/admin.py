@@ -103,3 +103,8 @@ class ProjectChange(BaseModel):
     class_until: datetime | None = None
     expires_at: datetime | None = None
     internet_access: bool | None = None
+
+
+class IdeImage(BaseModel):
+    ide: str
+    image: str

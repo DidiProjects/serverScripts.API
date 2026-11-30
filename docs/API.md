@@ -324,8 +324,8 @@ arquivo.
 | `GET /admin/projects` | projetos ativos: nome, tipo, membros, espaço usado, cota, classe e data de volta, internet, último uso, expiração, armazenamento pronto |
 | `PUT /admin/projects/{slug}` | parcial: `quota_bytes` (vai primeiro ao `storage-gateway`; recusada lá, nada muda: `503`), `project_class` `alta` com `class_until` futuro (ou `normal`, que limpa a data), `expires_at` futuro (estender retenção), `internet_access` (plano, decisão 12.24; vale na próxima sessão); auditado |
 | `DELETE /admin/projects/{slug}` | encerra o projeto |
-| `GET/PUT /admin/package-defaults` | listas padrão por IDE |
-| `GET /admin/images` | versões das imagens dos IDEs |
+| `PUT /admin/package-defaults/{runtime}` | `{ "packages": [...] }`: a lista padrão (`r`, `python`, `node`) de todo projeto sem lista própria; nomes validados como nas listas do projeto; auditada pela contagem (nomes como `data.table` parecem arquivo para a auditoria). A leitura é `GET /v1/package-defaults` |
+| `GET /admin/images` | as imagens dos IDEs que a plataforma roda (`IDE_IMAGES`, definido pelo Compose do INFRA com as mesmas tags) |
 | `GET /admin/clients`, `PUT /admin/clients/{id}` | serviços externos: classe, cotas, avisos |
 | `GET /admin/llm/batches` | lotes de IA |
 | `GET /admin/audit` | auditoria (alvos de arquivo como contagem, tamanho e hash) |

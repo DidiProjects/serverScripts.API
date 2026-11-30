@@ -47,6 +47,9 @@ class Settings(BaseSettings):
 
     # Package preparations' status and logs, written by the platform (INFRA prep.sh), read-only here.
     PREP_LOGS_DIR: str = "/srv/exec/prep-logs"
+    # The IDE images the platform runs, {"rstudio": "<registry>/serverscripts-ide-rstudio:<sha>"}:
+    # the INFRA Compose sets it from the same tags it pulls, for the admin's GET /admin/images.
+    IDE_IMAGES: dict[str, str] = {}
     ACTIVITY_DIR: str = "/srv/exec/activity"
 
     STORAGE_GATEWAY_SOCKET: str = "/run/storage-gateway/gw.sock"

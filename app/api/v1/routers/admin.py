@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends
 
 from app.api.v1.dependencies import Admin, Db
 from app.api.v1.integrations import get_hub, get_mailer, get_slurm, get_storage_gateway
+from app.core.config import get_settings
 from app.domain.schemas.admin import (
     AdminExtend,
     AdminProject,
@@ -15,15 +16,18 @@ from app.domain.schemas.admin import (
     ClassChange,
     ClassesChange,
     ClassLimit,
+    IdeImage,
     ProjectChange,
     Server,
     SettingsView,
 )
+from app.domain.schemas.packages import PackageLists, PackageListUpdate, Runtime
 from app.domain.schemas.sessions import Session
 from app.integrations.jupyterhub.port import Hub
 from app.integrations.mail.port import Mailer
 from app.integrations.slurm.port import Slurm
 from app.integrations.storage_gateway.port import StorageGateway
+from app.repositories.packages import PackageListRepository
 from app.repositories.people import PeopleRepository
 from app.repositories.projects import ProjectRepository
 from app.services.admin import AdminService
@@ -109,7 +113,9 @@ async def change_classes(body: ClassesChange, admin: Admin, service: Service) ->
 
 
 def admin_projects(db: Db, gateway: Annotated[StorageGateway, Depends(get_storage_gateway)]) -> AdminProjects:
-    return AdminProjects(ProjectRepository(db), PeopleRepository(db), AuditService(db), gateway)
+    return AdminProjects(
+        ProjectRepository(db), PeopleRepository(db), AuditService(db), gateway, PackageListRepository(db)
+    )
 
 
 Projects = Annotated[AdminProjects, Depends(admin_projects)]
@@ -123,3 +129,15 @@ async def projects(admin: Admin, service: Projects) -> list[AdminProject]:
 @router.put("/projects/{slug}")
 async def change_project(slug: str, body: ProjectChange, admin: Admin, service: Projects) -> AdminProject:
     return await service.change(admin, slug, body)
+
+
+@router.put("/package-defaults/{runtime}")
+async def replace_default_list(
+    runtime: Runtime, body: PackageListUpdate, admin: Admin, service: Projects
+) -> PackageLists:
+    return PackageLists(**await service.replace_default_list(admin, runtime, body.packages))
+
+
+@router.get("/images")
+async def images(admin: Admin) -> list[IdeImage]:
+    return [IdeImage(ide=ide, image=image) for ide, image in sorted(get_settings().IDE_IMAGES.items())]
