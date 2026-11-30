@@ -8,8 +8,10 @@ from datetime import UTC, datetime
 from app.core.errors import InvalidRequest, NotFound, PlatformUnavailable
 from app.core.logging import get_logger
 from app.core.principal import Person
+from app.domain.packages import invalid_names, normalized
 from app.domain.schemas.admin import AdminProject, ProjectChange
 from app.integrations.storage_gateway.port import GatewayRefused, StorageGateway
+from app.repositories.packages import PackageListRepository
 from app.repositories.people import PeopleRepository
 from app.repositories.projects import ProjectRepository
 from app.services.audit import Actor, AuditService
@@ -24,7 +26,9 @@ class AdminProjects:
         people: PeopleRepository,
         audit: AuditService,
         gateway: StorageGateway,
+        packages: PackageListRepository,
     ) -> None:
+        self.packages = packages
         self.projects = projects
         self.people = people
         self.audit = audit
@@ -92,6 +96,25 @@ class AdminProjects:
             if found.id == project_id:
                 return _view(found, members)
         raise NotFound()
+
+    async def replace_default_list(
+        self, admin: Person, runtime: str, names: list[str]
+    ) -> dict[str, list[str]]:
+        """The list every project without its own starts with (roadmap 6.4). Audited by count:
+        package names like data.table read as file names to the audit's guard."""
+        packages = normalized(names)
+        bad = invalid_names(runtime, packages)
+        if bad:
+            raise InvalidRequest("Nomes de pacote inválidos.", packages={runtime: bad})
+        row = await self.people.by_username(admin.username)
+        await self.packages.replace(None, runtime, packages, row.id if row else None)
+        await self.audit.record(
+            Actor("admin", row.id if row else None),
+            "packages.defaults_changed",
+            details={"runtime": runtime, "count": len(packages)},
+        )
+        await self.projects.db.commit()
+        return await self.packages.lists(None)
 
 
 def _view(project, members: int) -> AdminProject:
