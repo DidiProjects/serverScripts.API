@@ -7,12 +7,20 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, Query
 
 from app.api.v1.dependencies import Admin, Db
-from app.api.v1.integrations import get_client_secrets, get_hub, get_mailer, get_slurm, get_storage_gateway
+from app.api.v1.integrations import (
+    get_batch_files,
+    get_client_secrets,
+    get_hub,
+    get_mailer,
+    get_slurm,
+    get_storage_gateway,
+)
 from app.api.v1.internal.egress import egress_service
 from app.api.v1.routers.projects import Closer, CloseRequest, Closing, close
 from app.core.config import get_settings
 from app.core.errors import NotFound
 from app.domain.schemas.admin import (
+    AdminBatch,
     AdminExtend,
     AdminProject,
     AdminQueue,
@@ -33,6 +41,7 @@ from app.domain.schemas.admin import (
 from app.domain.schemas.packages import PackageLists, PackageListUpdate, Runtime
 from app.domain.schemas.sessions import Session
 from app.integrations.jupyterhub.port import Hub
+from app.integrations.llm_files import BatchFiles
 from app.integrations.mail.port import Mailer
 from app.integrations.openbao.client import KeyStore
 from app.integrations.slurm.port import Slurm
@@ -46,6 +55,7 @@ from app.services.admin_projects import AdminProjects
 from app.services.audit import Actor, AuditService
 from app.services.clients import AdminClients
 from app.services.egress import EgressService
+from app.services.llm_batches import LlmBatches
 from app.services.sessions import build_session_service
 
 router = APIRouter(prefix="/v1/admin", tags=["admin"])
@@ -232,3 +242,41 @@ async def change_client(
     client_id: uuid.UUID, body: ClientChange, admin: Admin, service: Clients
 ) -> ClientView:
     return _client(await service.change(admin, client_id, body.model_dump(exclude_unset=True)))
+
+
+def admin_batches(
+    db: Db,
+    slurm: Annotated[Slurm, Depends(get_slurm)],
+    files: Annotated[BatchFiles, Depends(get_batch_files)],
+) -> LlmBatches:
+    settings = get_settings()
+    return LlmBatches(db, slurm, files, AuditService(db), settings.LLM_SLURM_USER, settings.LLM_CPUS)
+
+
+Batches = Annotated[LlmBatches, Depends(admin_batches)]
+
+
+@router.get("/llm/batches")
+async def llm_batches(admin: Admin, service: Batches) -> list[AdminBatch]:
+    """Newest first, with the service's name; never the items or the answers."""
+    return [
+        AdminBatch(
+            id=batch.id,
+            service=name,
+            state=batch.state,
+            items_total=batch.items_total,
+            items_done=batch.items_done,
+            max_ai_minutes=batch.max_ai_minutes,
+            ai_seconds_used=batch.ai_seconds_used,
+            preemptions=batch.preemptions,
+            created_at=batch.created_at,
+            finished_at=batch.finished_at,
+        )
+        for batch, name in await service.recent()
+    ]
+
+
+@router.post("/llm/batches/{batch_id}/cancel", status_code=204)
+async def cancel_batch(batch_id: uuid.UUID, admin: Admin, db: Db, service: Batches) -> None:
+    row = await PeopleRepository(db).by_username(admin.username)
+    await service.cancel(Actor("admin", row.id if row else None), batch_id)

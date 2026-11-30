@@ -112,6 +112,42 @@ class LlmBatches:
             raise NotFound()
         return row
 
+    async def recent(self, limit: int = 100) -> list[tuple[LlmBatchRow, str]]:
+        """The admin's list (roadmap 6.x, TELAS 9): newest batches with their service's name."""
+        rows = await self.db.execute(
+            select(LlmBatchRow, ClientRow.name)
+            .join(ClientRow, ClientRow.id == LlmBatchRow.client_id)
+            .order_by(LlmBatchRow.created_at.desc())
+            .limit(limit)
+            .execution_options(populate_existing=True)
+        )
+        return [(batch, name) for batch, name in rows.tuples().all()]
+
+    async def cancel(self, actor: Actor, batch_id: uuid.UUID, now: datetime | None = None) -> None:
+        """The admin stops a batch: its job is cancelled (as the AI user) and the batch ends
+        cancelled with the answers it has."""
+        now = now or datetime.now(UTC)
+        batch = await self.db.scalar(select(LlmBatchRow).where(LlmBatchRow.id == batch_id))
+        if batch is None:
+            raise NotFound()
+        if batch.state in TERMINAL:
+            return
+        if batch.slurm_job_id:
+            try:
+                await self.slurm.cancel(batch.slurm_job_id, self.ai_user)
+            except SlurmError as error:
+                log.error("ai batch not cancelled", extra={"error_type": type(error).__name__})
+                raise PlatformUnavailable("A fila não respondeu agora; tente de novo.") from None
+        await self.db.execute(
+            update(LlmBatchRow)
+            .where(LlmBatchRow.id == batch_id)
+            .values(state="cancelled", finished_at=now, run_started_at=None)
+        )
+        await self.audit.record(
+            actor, "llm.batch_cancelled", target_kind="llm_batch", target_ref=str(batch_id)
+        )
+        await self.db.commit()
+
     async def results(self, client: ClientRow, batch_id: uuid.UUID) -> dict[str, str]:
         await self.get(client, batch_id)
         return self.files.results(batch_id)
