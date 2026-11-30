@@ -24,8 +24,8 @@ Padrão para todos:
 | `cancel(id, as_user)` | `DELETE /slurm/v0.0.45/job/{id}` |
 | `create_reservation(name, users / accounts, start, end, tres)` | `POST /slurm/v0.0.45/reservation` |
 | `delete_reservation(name)` | `DELETE /slurm/v0.0.45/reservation/{name}` |
-| `list_reservations()` | `GET /slurm/v0.0.45/reservations/` |
-| `node_capacity()` | `GET /slurm/v0.0.45/nodes/` |
+| `reservations()` | `GET /slurm/v0.0.45/reservations/` (operador): nome, início, fim, `core_count` |
+| `partition_cpus(partition)` | `GET /slurm/v0.0.45/nodes/` (operador): soma dos `cpus` dos nós da partição |
 | `set_node_state(drain / resume)` | `POST /slurm/v0.0.45/node/{name}` |
 | `job_usage(id)` | `GET /slurmdb/v0.0.45/job/{id}` |
 | `cpu_sample(id)` | CLI `sstat --json -j <id>` com `SLURM_JWT` (não há equivalente na REST) |

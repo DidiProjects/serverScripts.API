@@ -2,7 +2,7 @@
 
 import json
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import httpx
 import jwt
@@ -143,3 +143,53 @@ async def test_fake_keeps_people_to_their_jobs():
         await slurm.cancel(job_id, "bia")
     await slurm.cancel(job_id, "ana")
     assert (await slurm.get_job(job_id, "ana")).state == "CANCELLED"
+
+
+async def test_reservations_and_node_cores_are_read_as_the_operator():
+    seen = []
+
+    def number(value):
+        return {"set": True, "infinite": False, "number": value}
+
+    def handler(request):
+        seen.append((request.url.path, request.headers["X-SLURM-USER-NAME"]))
+        if request.url.path.endswith("/reservations/"):
+            return httpx.Response(
+                200,
+                json={
+                    "reservations": [
+                        {
+                            "name": "s-1",
+                            "start_time": number(1796000000),
+                            "end_time": number(1796007200),
+                            "core_count": 4,
+                            "users": "ana",
+                        },
+                        {
+                            "name": "broken",
+                            "start_time": number(0),
+                            "end_time": number(1796007200),
+                            "core_count": 2,
+                        },
+                    ],
+                    "errors": [],
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "nodes": [
+                    {"name": "node1", "cpus": 16, "partitions": ["ide", "ide-net", "prep"]},
+                    {"name": "gpu", "cpus": 8, "partitions": ["llm"]},
+                ],
+                "errors": [],
+            },
+        )
+
+    client = client_with(handler)
+    reservations = await client.reservations()
+    cores = await client.partition_cpus("ide")
+    await client.close()
+    assert [(r.name, r.cpus, r.end - r.start) for r in reservations] == [("s-1", 4, timedelta(hours=2))]
+    assert cores == 16
+    assert seen == [("/slurm/v0.0.45/reservations/", "scripts-api"), ("/slurm/v0.0.45/nodes/", "scripts-api")]

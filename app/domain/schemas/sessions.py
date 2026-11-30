@@ -64,3 +64,19 @@ class Session(BaseModel):
 class SessionList(BaseModel):
     items: list[Session]
     next_cursor: str | None = None
+
+
+class AvailabilityWindow(BaseModel):
+    start: datetime
+    end: datetime  # exclusive: the last possible start is end - slot_minutes
+
+
+class AsapEstimate(BaseModel):
+    expected_start: datetime | None
+    reason: Literal["free", "reservation", "busy", "locked"]
+
+
+class Availability(BaseModel):
+    asap: AsapEstimate
+    windows: list[AvailabilityWindow]
+    slot_minutes: int

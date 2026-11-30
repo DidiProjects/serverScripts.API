@@ -138,8 +138,16 @@ do projeto, e movidas ao destino no fim, depois de conferir o `sha256`. Evento `
 }
 ```
 
-`windows` traz as faixas em que **um início** é possível (a sessão inteira cabe a partir dele).
-`asap` é a previsão para "assim que possível".
+`windows` traz as faixas em que **um início** é possível (a sessão inteira cabe a partir dele):
+inícios de `start` até `end` exclusivo, de `slot_minutes` em `slot_minutes`; nunca antes da
+antecedência mínima nem depois da máxima (`schedule.lead_minutes`). Conta reservas do Slurm (outras
+sessões marcadas, serviços, a janela da IA), jobs em execução até o fim deles, a folga sempre livre
+(`schedule.reserve_slack`) e a tranca do projeto.
+`asap` é a previsão para "assim que possível": agora, se os núcleos estão livres pela duração inteira
+deixando `schedule.asap_slack`; senão o primeiro bloco em que estão. `reason`: `free`, `reservation`,
+`busy` (jobs em execução) ou `locked` (outra sessão do projeto); `expected_start: null` quando não
+cabe na janela consultada. Limites: `session.cpus`, `session.hours`, `days` de 1 a 14
+(`422 limit_exceeded`); Slurm fora: `503 platform_unavailable`.
 
 ### `POST /v1/sessions`
 

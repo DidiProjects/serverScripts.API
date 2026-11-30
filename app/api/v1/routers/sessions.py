@@ -1,14 +1,25 @@
 import uuid
+from datetime import datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query
 
 from app.api.v1.dependencies import CurrentPerson, Db, require_member
 from app.api.v1.integrations import get_hub, get_prep_status, get_slurm
-from app.domain.schemas.sessions import Session, SessionList, SessionRequest
+from app.domain.schemas.sessions import (
+    AsapEstimate,
+    Availability,
+    AvailabilityWindow,
+    Session,
+    SessionList,
+    SessionRequest,
+)
 from app.integrations.jupyterhub.port import Hub
 from app.integrations.prep_status import PrepStatus
 from app.integrations.slurm.port import Slurm
+from app.repositories.sessions import SessionRepository
+from app.repositories.settings import SettingsRepository
+from app.services.availability import AvailabilityService
 from app.services.sessions import SessionService, build_session_service
 
 router = APIRouter(prefix="/v1/sessions", tags=["sessions"])
@@ -46,6 +57,30 @@ async def list_sessions(
 ) -> SessionList:
     rows = await sessions.sessions.for_projects(person.project_slugs, live=state == "active")
     return SessionList(items=[sessions.view(s, p, o, None) for s, p, o in rows])
+
+
+def availability_service(db: Db, slurm: Annotated[Slurm, Depends(get_slurm)]) -> AvailabilityService:
+    return AvailabilityService(slurm, SessionRepository(db), SettingsRepository(db))
+
+
+@router.get("/availability")
+async def availability(
+    person: CurrentPerson,
+    db: Db,
+    finder: Annotated[AvailabilityService, Depends(availability_service)],
+    project: Annotated[str, Query(pattern=r"^[a-z0-9][a-z0-9-]{1,62}$")],
+    cpus: Annotated[int, Query(gt=0, le=256)],
+    hours: Annotated[float, Query(gt=0, le=48)],
+    start: Annotated[datetime | None, Query(alias="from")] = None,
+    days: Annotated[int, Query(gt=0, le=60)] = 7,
+) -> Availability:
+    row = await require_member(project, person, db)
+    found = await finder.find(row, cpus, hours, start, days)
+    return Availability(
+        asap=AsapEstimate(expected_start=found.asap.expected_start, reason=found.asap.reason),
+        windows=[AvailabilityWindow(start=w.start, end=w.end) for w in found.windows],
+        slot_minutes=found.slot_minutes,
+    )
 
 
 @router.get("/{session_id}")

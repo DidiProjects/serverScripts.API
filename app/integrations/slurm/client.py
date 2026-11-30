@@ -12,7 +12,7 @@ from typing import Any
 import httpx
 
 from app.integrations.slurm.jwt import slurm_token
-from app.integrations.slurm.port import JobInfo, JobSpec, SlurmError
+from app.integrations.slurm.port import JobInfo, JobSpec, Reservation, SlurmError
 
 API = "/slurm/v0.0.45"
 
@@ -50,6 +50,7 @@ def _job(raw: dict[str, Any]) -> JobInfo:
         end_time=_time(raw.get("end_time")),
         comment=raw.get("comment") or None,
         exit_code=code,
+        cpus=_number(raw.get("cpus")),
     )
 
 
@@ -126,6 +127,24 @@ class SlurmClient:
         params = {"update_time": int(since.timestamp())} if since else None
         reply = await self._call("GET", "/jobs/", self.operator, params=params)
         return [_job(raw) for raw in reply.get("jobs") or []]
+
+    async def reservations(self) -> list[Reservation]:
+        reply = await self._call("GET", "/reservations/", self.operator)
+        result = []
+        for raw in reply.get("reservations") or []:
+            start, end = _time(raw.get("start_time")), _time(raw.get("end_time"))
+            cpus = _number(raw.get("core_count"))
+            if start and end and cpus:
+                result.append(Reservation(name=raw.get("name", ""), start=start, end=end, cpus=cpus))
+        return result
+
+    async def partition_cpus(self, partition: str) -> int:
+        reply = await self._call("GET", "/nodes/", self.operator)
+        return sum(
+            _number(node.get("cpus")) or 0
+            for node in reply.get("nodes") or []
+            if partition in (node.get("partitions") or [])
+        )
 
     async def close(self) -> None:
         await self.http.aclose()
