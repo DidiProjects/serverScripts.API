@@ -1,0 +1,4 @@
+Alguns pacotes não foram instalados em $project
+
+A sessão no projeto $project abriu, mas estes pacotes não foram instalados: $packages.
+O registro da preparação está na sessão, no portal.

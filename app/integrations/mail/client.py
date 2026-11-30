@@ -21,13 +21,15 @@ class SmtpMailer:
                 smtp.login(self.user, self.password)
             smtp.send_message(message)
 
-    async def send(self, to: str, subject: str, body: str) -> None:
+    async def send(self, to: str, subject: str, body: str, html: str | None = None) -> None:
         message = EmailMessage()
         message["From"], message["To"], message["Subject"] = self.sender, to, subject
         message.set_content(body)
+        if html:
+            message.add_alternative(html, subtype="html")
         await asyncio.to_thread(self._send, message)
 
 
 class LogMailer:
-    async def send(self, to: str, subject: str, body: str) -> None:
+    async def send(self, to: str, subject: str, body: str, html: str | None = None) -> None:
         log.info("mail not sent: SMTP_HOST is not set", extra={"subject": subject})

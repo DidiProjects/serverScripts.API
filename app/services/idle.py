@@ -69,10 +69,7 @@ class IdleCheck:
             )
             local = end_at.astimezone(SHOWN_ZONE).strftime("%H:%M")
             await service.notifier.email(
-                owner.email,
-                f"Sua sessão em {project.name} está parada",
-                f"Sua sessão no projeto {project.name} está sem uso há {result.minutes} minutos e será "
-                f"encerrada às {local}.\nPara mantê-la, volte ao IDE.",
+                owner.email, "idle_warning", project=project.name, minutes=result.minutes, time=local
             )
             values["idle_warned_at"] = now
         elif result.action == "clear":

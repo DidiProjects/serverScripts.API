@@ -1,0 +1,4 @@
+O projeto $project será encerrado em $days dias
+
+O projeto $project está sem uso e será encerrado em $date_time, com os arquivos apagados.
+Para mantê-lo, abra uma sessão nele ou peça ao administrador para estender o prazo.

@@ -1,0 +1,3 @@
+O projeto $project foi encerrado
+
+O projeto $project foi encerrado por $by. Os arquivos foram apagados e não podem ser recuperados.

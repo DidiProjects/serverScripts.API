@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.logging import get_logger
 from app.integrations.mail.port import Mailer
+from app.services.emails import render
 
 log = get_logger(__name__)
 CHANNEL = "scripts_events"
@@ -33,12 +34,14 @@ class Notifier:
             text("SELECT pg_notify(:channel, :id)"), {"channel": CHANNEL, "id": str(event_id)}
         )
 
-    async def email(self, to: str | None, subject: str, body: str) -> bool:
+    async def email(self, to: str | None, kind: str, **values: object) -> bool:
+        """The e-mail `kind` (services/emails.py) to `to`; False when not sent."""
         if not to:
             return False
+        message = render(kind, **values)
         try:
-            await self.mailer.send(to, subject, body)
+            await self.mailer.send(to, message.subject, message.text, message.html)
         except Exception as error:
-            log.error("mail not sent", extra={"subject": subject, "error_type": type(error).__name__})
+            log.error("mail not sent", extra={"kind": kind, "error_type": type(error).__name__})
             return False
         return True

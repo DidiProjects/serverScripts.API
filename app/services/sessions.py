@@ -44,6 +44,7 @@ from app.repositories.sessions import LockTaken, SessionRepository
 from app.repositories.settings import SettingsRepository
 from app.services.audit import Actor, AuditService
 from app.services.availability import AvailabilityService
+from app.services.emails import END_REASONS
 from app.services.notifications import Notifier
 
 log = get_logger(__name__)
@@ -359,10 +360,12 @@ class SessionService:
             else:
                 reason = EndReason(session.end_reason) if session.end_reason else None
                 await self._apply(session, Event.JOB_GONE, reason, now=now)
+            await self._tell_ended(session, project, owner)
             return
         if state is State.ENDING:
             if status is None and (job is None or job.state in _FINISHED):
                 await self._apply(session, Event.JOB_GONE, EndReason(session.end_reason), now=now)
+                await self._tell_ended(session, project, owner)
             return
         if job is not None and job.state == "PENDING" and job.start_time != session.expected_start:
             await self._estimate_moved(session, project, owner, job.start_time)
@@ -378,6 +381,27 @@ class SessionService:
             state = State.STARTING
         if state is State.STARTING and status is not None and status.ready:
             await self._apply(session, Event.HUB_READY, now=now)
+            await self.notifier.event(
+                {"project": project.slug},
+                "session.ready",
+                {"session_id": str(session.id), "project": project.slug, "owner": owner.username},
+            )
+            await self.notifier.email(
+                owner.email, "session_ready", project=project.name, time=_shown(session.ends_at, "%H:%M")
+            )
+
+    async def _tell_ended(self, session, project, owner) -> None:
+        """The members see it end; the person gets an e-mail unless they ended it themselves."""
+        if State(session.state) is not State.ENDED:
+            return
+        await self.notifier.event(
+            {"project": project.slug},
+            "session.ended",
+            {"session_id": str(session.id), "project": project.slug, "reason": session.end_reason},
+        )
+        if session.end_reason != EndReason.USER.value:
+            reason = END_REASONS.get(session.end_reason or "", "a sessão foi encerrada")
+            await self.notifier.email(owner.email, "session_ended", project=project.name, reason=reason)
 
     async def _estimate_moved(self, session, project, owner, estimate: datetime | None) -> None:
         """Slurm's expected start of a queued session changed (roadmap 4.4): the members get an
@@ -402,10 +426,7 @@ class SessionService:
             if baseline - estimate >= timedelta(minutes=minutes):
                 local = estimate.astimezone(SHOWN_ZONE).strftime("%d/%m às %H:%M")
                 sent = await self.notifier.email(
-                    owner.email,
-                    f"Sua sessão em {project.name} deve começar mais cedo",
-                    f"A previsão de início da sua sessão no projeto {project.name} adiantou para {local}.\n"
-                    "Você recebe outro aviso quando ela estiver pronta.",
+                    owner.email, "estimate_earlier", project=project.name, date_time=local
                 )
                 if sent:
                     values["estimate_baseline"] = estimate
@@ -426,6 +447,11 @@ class SessionService:
         await self._apply(
             session, Event.PREP_DONE, now=now, prep_state=status["state"], prep_failed=status["failed"]
         )
+        if status["failed"]:
+            names = sorted({f"{failed['package']} ({failed['runtime']})" for failed in status["failed"]})
+            await self.notifier.email(
+                owner.email, "prep_failed", project=project.name, packages=", ".join(names)
+            )
         try:
             await self._start_ide(session, project, owner.username, now)
         except PlatformUnavailable:
@@ -605,10 +631,7 @@ class SessionService:
         if due == END_WARNINGS[0]:
             local = session.ends_at.astimezone(SHOWN_ZONE).strftime("%H:%M")
             await self.notifier.email(
-                owner.email,
-                f"Sua sessão em {project.name} termina em 30 minutos",
-                f"Sua sessão no projeto {project.name} termina às {local}.\n"
-                "Salve o que estiver fazendo. Se precisar de mais tempo, estenda a sessão pelo portal.",
+                owner.email, "session_ending", project=project.name, minutes=due, time=local
             )
         await self.sessions.set(session.id, end_warned=due)
         session.end_warned = due
@@ -684,6 +707,10 @@ class SessionService:
         if found is None or not person.is_member(found[1].slug):
             raise NotFound()
         return found
+
+
+def _shown(moment: datetime | None, pattern: str) -> str:
+    return moment.astimezone(SHOWN_ZONE).strftime(pattern) if moment else "o fim do tempo pedido"
 
 
 def _qos(project: ProjectRow, now: datetime) -> str:

@@ -1,0 +1,4 @@
+Sua sessão em $project está parada
+
+Sua sessão no projeto $project está sem uso há $minutes minutos e será encerrada às $time.
+Para mantê-la, volte ao IDE.

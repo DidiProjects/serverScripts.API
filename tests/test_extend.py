@@ -152,7 +152,7 @@ async def test_warnings_at_30_and_5_minutes_once_each(client, fakes, project, ma
     assert await warn(now + timedelta(minutes=22)) == 0
     assert await warn(now + timedelta(minutes=26)) == 0
 
-    [(to, subject, body)] = mailer.sent
+    [(to, subject, body)] = [m for m in mailer.sent if "termina" in m[1]]
     assert (to, "30 minutos" in subject, "Painel" in body) == ("ana@example.org", True, True)
     async with db_sessions() as db:
         rows = (
@@ -169,4 +169,4 @@ async def test_warnings_at_30_and_5_minutes_once_each(client, fakes, project, ma
     assert (await extend(client, session)).status_code == 200
     assert await warn(now + timedelta(minutes=21)) == 0
     assert await warn(now + timedelta(minutes=60)) == 1
-    assert len(mailer.sent) == 2
+    assert len([m for m in mailer.sent if "termina" in m[1]]) == 2

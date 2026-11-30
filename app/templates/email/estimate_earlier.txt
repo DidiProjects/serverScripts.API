@@ -1,0 +1,4 @@
+Sua sessão em $project deve começar mais cedo
+
+A previsão de início da sua sessão no projeto $project adiantou para $date_time.
+Você recebe outro aviso quando ela estiver pronta.

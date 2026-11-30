@@ -1,0 +1,4 @@
+Sua sessão em $project termina em $minutes minutos
+
+Sua sessão no projeto $project termina às $time.
+Salve o que estiver fazendo. Se precisar de mais tempo, estenda a sessão pelo portal.
