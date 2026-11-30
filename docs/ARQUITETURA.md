@@ -142,7 +142,7 @@ tests/
 
 | Chamador | Credencial | Como a API reconhece |
 |---|---|---|
-| Pessoa (portal) | token de acesso do authentik, `Authorization: Bearer` | JWKS do provedor do portal, `aud` = `SCRIPTS_AUDIENCE` |
+| Pessoa (portal) | token de acesso do authentik, `Authorization: Bearer`: o mesmo do trem.FRONT (provider `trem`), um login e um token para a trem.API e esta API | JWKS do provider `trem` (`AUTHENTIK_ISSUER`), `aud` = `SCRIPTS_AUDIENCE` (`trem` em produção); cada API decide pelos grupos do token |
 | Admin | o mesmo token, com o grupo `serverscripts:admin` e `amr` contendo `mfa` | idem |
 | Serviço externo | token de *client credentials* do authentik | JWKS do provedor de serviços, `aud` = `SCRIPTS_SERVICES_AUDIENCE` |
 | Ganchos do Slurm, camada de saída | `X-Internal-Signature` (HMAC-SHA256 do corpo com segredo próprio) | rotas `/internal/*`, só na rede interna |
@@ -369,7 +369,7 @@ Lista de códigos em docs/API.md, seção 7.
 |---|---|---|
 | `DATABASE_URL` | `postgresql+asyncpg://scripts:…@scripts-db/scripts` | banco |
 | `AUTHENTIK_ISSUER` | `https://auth.didilv93.com/application/o/serverscripts/` | tokens das pessoas |
-| `SCRIPTS_AUDIENCE` | `serverscripts` | `aud` esperado |
+| `SCRIPTS_AUDIENCE` | `serverscripts` | `aud` esperado; `trem` em produção (um token para as duas APIs, decisão de 2026-11-30; trocar por um provider próprio é só configuração) |
 | `SERVICES_ISSUER`, `SCRIPTS_SERVICES_AUDIENCE` | | tokens de serviços externos |
 | `AUTHENTIK_API_URL`, `AUTHENTIK_API_TOKEN_FILE` | | grupos dos projetos (só leitura) |
 | `ADMIN_GROUP` | `serverscripts:admin` | quem é admin |
