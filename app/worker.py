@@ -15,7 +15,14 @@ from dataclasses import dataclass
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.v1.integrations import get_hub, get_job_activity, get_key_store, get_slurm, get_storage_gateway
+from app.api.v1.integrations import (
+    get_hub,
+    get_job_activity,
+    get_key_store,
+    get_mailer,
+    get_slurm,
+    get_storage_gateway,
+)
 from app.core.config import get_settings, read_secret
 from app.core.logging import configure, get_logger
 from app.infrastructure.database.session import _sessions
@@ -29,8 +36,11 @@ from app.integrations.storage_gateway.port import StorageGateway
 from app.repositories.people import PeopleRepository
 from app.repositories.projects import ProjectRepository
 from app.repositories.settings import SettingsRepository
+from app.services.audit import AuditService
 from app.services.idle import IdleCheck
 from app.services.members import IdNumbering, MemberSync
+from app.services.notifications import Notifier
+from app.services.project_close import ProjectClosing, close_projects
 from app.services.sessions import (
     build_session_service,
     end_warnings,
@@ -112,6 +122,16 @@ def usage_report_task(hub: Hub, slurm: Slurm) -> Task:
     return Task("usage_report", 60, run)
 
 
+def close_projects_task(keys: KeyStore, gateway: StorageGateway) -> Task:
+    async def run(db: AsyncSession) -> object:
+        closing = ProjectClosing(
+            ProjectRepository(db), AuditService(db), gateway, keys, Notifier(db, get_mailer())
+        )
+        return await close_projects(closing)
+
+    return Task("close_projects", 60, run)
+
+
 def reconcile_jobs_task(hub: Hub, slurm: Slurm) -> Task:
     async def run(db: AsyncSession) -> object:
         return await reconcile(build_session_service(db, hub, slurm))
@@ -136,6 +156,7 @@ async def main() -> None:
     tasks = [
         sync_members_task(authentik),
         project_storage_task(get_key_store(), get_storage_gateway()),
+        close_projects_task(get_key_store(), get_storage_gateway()),
         start_scheduled_task(get_hub(), get_slurm()),
         end_warnings_task(get_hub(), get_slurm()),
         usage_report_task(get_hub(), get_slurm()),
