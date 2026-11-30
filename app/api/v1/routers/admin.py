@@ -2,13 +2,21 @@
 admin group and a second factor (require_admin); metadata only."""
 
 import uuid
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends
 
 from app.api.v1.dependencies import Admin, Db
 from app.api.v1.integrations import get_hub, get_mailer, get_slurm
-from app.domain.schemas.admin import AdminExtend, AdminQueue, ClassChange, Server
+from app.domain.schemas.admin import (
+    AdminExtend,
+    AdminQueue,
+    ClassChange,
+    ClassesChange,
+    ClassLimit,
+    Server,
+    SettingsView,
+)
 from app.domain.schemas.sessions import Session
 from app.integrations.jupyterhub.port import Hub
 from app.integrations.mail.port import Mailer
@@ -71,3 +79,23 @@ async def extend_session(session_id: uuid.UUID, body: AdminExtend, admin: Admin,
 @router.post("/jobs/{job_id}/class", status_code=204)
 async def change_class(job_id: int, body: ClassChange, admin: Admin, service: Service) -> None:
     await service.set_class(admin, job_id, body.job_class)
+
+
+@router.get("/settings")
+async def settings(admin: Admin, service: Service) -> SettingsView:
+    return SettingsView(settings=await service.editable_settings())
+
+
+@router.put("/settings")
+async def change_settings(body: dict[str, Any], admin: Admin, service: Service) -> SettingsView:
+    return SettingsView(settings=await service.change_settings(admin, body))
+
+
+@router.get("/classes")
+async def classes(admin: Admin, service: Service) -> list[ClassLimit]:
+    return await service.classes()
+
+
+@router.put("/classes")
+async def change_classes(body: ClassesChange, admin: Admin, service: Service) -> list[ClassLimit]:
+    return await service.change_classes(admin, dict(body.limits))

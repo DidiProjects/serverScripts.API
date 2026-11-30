@@ -3,9 +3,9 @@ tests/security/test_admin_schemas.py walks them)."""
 
 import uuid
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 JobClass = Literal["alta", "normal", "fundo"]
 
@@ -57,3 +57,24 @@ class AdminExtend(BaseModel):
 
 class ClassChange(BaseModel):
     job_class: JobClass
+
+
+class ClassLimit(BaseModel):
+    job_class: str
+    priority: int
+    max_cpus: int | None
+
+
+class ClassesChange(BaseModel):
+    limits: dict[JobClass, int | None]
+
+    @field_validator("limits")
+    @classmethod
+    def positive(cls, limits):
+        if any(cpus is not None and not 1 <= cpus <= 256 for cpus in limits.values()):
+            raise ValueError("max_cpus between 1 and 256, or null")
+        return limits
+
+
+class SettingsView(BaseModel):
+    settings: dict[str, Any]

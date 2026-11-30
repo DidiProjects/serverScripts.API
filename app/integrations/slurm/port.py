@@ -42,6 +42,16 @@ class JobUsage:
 
 
 @dataclass(frozen=True)
+class JobClass:
+    """A QoS: its priority and the most cores its jobs may hold together (GrpTRES cpu; None =
+    no limit)."""
+
+    name: str
+    priority: int
+    max_cpus: int | None
+
+
+@dataclass(frozen=True)
 class Reservation:
     """A Slurm reservation: cores held from `start` to `end` (sessions, services, the AI window)."""
 
@@ -108,4 +118,12 @@ class Slurm(Protocol):
 
     async def set_qos(self, job_id: int, qos: str) -> None:
         """The job's class (QoS), as the operator."""
+        ...
+
+    async def classes(self) -> list[JobClass]:
+        """Every QoS, from slurmdbd, as the operator."""
+        ...
+
+    async def set_class_cpus(self, name: str, max_cpus: int | None) -> None:
+        """The QoS's GrpTRES cpu (None removes the limit), as the operator."""
         ...

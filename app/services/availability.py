@@ -20,6 +20,22 @@ HOLDING = {"RUNNING", "CONFIGURING", "COMPLETING", "SUSPENDED"}
 MAX_DAYS = 14
 
 
+def window_holds(window: dict | None, start: datetime, end: datetime) -> list[Hold]:
+    """The AI batches' daily window (admin_settings llm.window, roadmap 6.2) as one hold per day
+    between `start` and `end`: Slurm lists only the next occurrence of a daily reservation, and
+    the search looks up to 14 days ahead."""
+    if not window:
+        return []
+    hour, minute = (int(part) for part in window["start"].split(":"))
+    day = start.astimezone(UTC).replace(hour=hour, minute=minute, second=0, microsecond=0) - timedelta(days=1)
+    holds = []
+    while day < end:
+        if day + timedelta(hours=window["hours"]) > start:
+            holds.append(Hold(day, day + timedelta(hours=window["hours"]), window["cpus"], "reservation"))
+        day += timedelta(days=1)
+    return holds
+
+
 @dataclass(frozen=True)
 class Availability:
     asap: Asap
@@ -68,6 +84,7 @@ class AvailabilityService:
             log.warning("availability: slurm unavailable", extra={"error": str(error)})
             raise PlatformUnavailable("Não foi possível consultar a agenda agora; tente de novo.") from None
         holds = [Hold(r.start, r.end, r.cpus, "reservation") for r in reservations if r.end > now]
+        holds += window_holds(limits.get("llm.window"), now, window_end + duration)
         holds += [
             Hold(now, job.end_time, job.cpus, "job")
             for job in jobs
@@ -120,4 +137,5 @@ class AvailabilityService:
             for job in jobs
             if job.job_id != job_id and job.state in HOLDING and job.cpus and job.end_time
         ]
+        holds += window_holds((await self.settings.all()).get("llm.window"), start, end)
         return free_through(node_cpus, holds, cpus, start, end)
