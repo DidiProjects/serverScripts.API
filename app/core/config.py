@@ -47,6 +47,7 @@ class Settings(BaseSettings):
 
     # Package preparations' status and logs, written by the platform (INFRA prep.sh), read-only here.
     PREP_LOGS_DIR: str = "/srv/exec/prep-logs"
+    ACTIVITY_DIR: str = "/srv/exec/activity"
 
     STORAGE_GATEWAY_SOCKET: str = "/run/storage-gateway/gw.sock"
 

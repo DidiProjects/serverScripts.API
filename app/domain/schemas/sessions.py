@@ -49,6 +49,12 @@ class Preparation(BaseModel):
     failed: list[FailedPackage]
 
 
+class Idle(BaseModel):
+    minutes: int
+    warn_at: int
+    end_at: int
+
+
 class Session(BaseModel):
     id: uuid.UUID
     project: ProjectRef
@@ -66,7 +72,7 @@ class Session(BaseModel):
     starts_at: datetime | None
     ends_at: datetime | None
     open_url: str | None
-    idle: None = None  # inactivity arrives in 5.2
+    idle: Idle | None = None
 
 
 class SessionList(BaseModel):

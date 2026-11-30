@@ -112,6 +112,8 @@ CREATE TABLE sessions (
     prep_failed       JSONB,                      -- nomes de pacotes que falharam
     idle_minutes      SMALLINT NOT NULL DEFAULT 0,
     idle_warned_at    TIMESTAMPTZ,
+    cpu_seconds       DOUBLE PRECISION,  -- última amostra de CPU do job (5.2)
+    cpu_sampled_at    TIMESTAMPTZ,
     usage_max_mem_mb  INTEGER,                    -- do slurmdbd, no fim
     usage_avg_cpus    NUMERIC(5,2),
     created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
