@@ -90,6 +90,10 @@ class InvalidPath(AppError):
     code, status, title = "invalid_path", 422, "Nome ou caminho inválido"
 
 
+class RepoUnreachable(AppError):
+    code, status, title = "repo_unreachable", 422, "Repositório fora do alcance da plataforma"
+
+
 class ServerPaused(AppError):
     code, status, title = "server_paused", 503, "Servidor pausado"
 

@@ -5,6 +5,8 @@ from functools import lru_cache
 
 from app.core.config import get_settings, read_secret
 from app.infrastructure.events import EventBroker
+from app.integrations.git_gateway.client import GitGatewayClient
+from app.integrations.git_gateway.port import GitGateway
 from app.integrations.job_activity import JobActivity, JobActivityFiles
 from app.integrations.jupyterhub.client import HubClient
 from app.integrations.jupyterhub.port import Hub
@@ -68,3 +70,9 @@ def get_mailer() -> Mailer:
 @lru_cache
 def get_event_broker() -> EventBroker:
     return EventBroker(get_settings().DATABASE_URL)
+
+
+@lru_cache
+def get_git_gateway() -> GitGateway:
+    settings = get_settings()
+    return GitGatewayClient(settings.GIT_GATEWAY_URL, read_secret(settings.GIT_GATEWAY_TOKEN_FILE))

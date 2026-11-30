@@ -90,6 +90,7 @@ async def db_sessions(database) -> AsyncIterator[async_sessionmaker[AsyncSession
             "egress_alerts",
             "egress_events",
             "uploads",
+            "project_repos",
             "sessions",
             "package_lists",
             "project_members",

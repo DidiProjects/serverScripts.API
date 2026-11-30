@@ -16,6 +16,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.integrations import (
+    get_git_gateway,
     get_hub,
     get_job_activity,
     get_key_store,
@@ -28,6 +29,7 @@ from app.core.logging import configure, get_logger
 from app.infrastructure.database.session import _sessions
 from app.integrations.authentik.client import AuthentikClient
 from app.integrations.authentik.port import Authentik
+from app.integrations.git_gateway.port import GitGateway
 from app.integrations.job_activity import JobActivity
 from app.integrations.jupyterhub.port import Hub
 from app.integrations.openbao.client import KeyStore
@@ -35,12 +37,14 @@ from app.integrations.slurm.port import Slurm
 from app.integrations.storage_gateway.port import StorageGateway
 from app.repositories.people import PeopleRepository
 from app.repositories.projects import ProjectRepository
+from app.repositories.repos import RepoRepository
 from app.repositories.settings import SettingsRepository
 from app.services.audit import AuditService
 from app.services.idle import IdleCheck
 from app.services.members import IdNumbering, MemberSync
 from app.services.notifications import Notifier
 from app.services.project_close import ProjectClosing, close_projects
+from app.services.repos import sync_repos
 from app.services.retention import Retention
 from app.services.sessions import (
     build_session_service,
@@ -142,6 +146,13 @@ def retention_task(keys: KeyStore, gateway: StorageGateway) -> Task:
     return Task("retention", 3600, run)
 
 
+def sync_repos_task(gateway: GitGateway) -> Task:
+    async def run(db: AsyncSession) -> object:
+        return await sync_repos(RepoRepository(db), gateway)
+
+    return Task("sync_repos", 300, run)
+
+
 def reconcile_jobs_task(hub: Hub, slurm: Slurm) -> Task:
     async def run(db: AsyncSession) -> object:
         return await reconcile(build_session_service(db, hub, slurm))
@@ -168,6 +179,7 @@ async def main() -> None:
         project_storage_task(get_key_store(), get_storage_gateway()),
         close_projects_task(get_key_store(), get_storage_gateway()),
         retention_task(get_key_store(), get_storage_gateway()),
+        sync_repos_task(get_git_gateway()),
         start_scheduled_task(get_hub(), get_slurm()),
         end_warnings_task(get_hub(), get_slurm()),
         usage_report_task(get_hub(), get_slurm()),
