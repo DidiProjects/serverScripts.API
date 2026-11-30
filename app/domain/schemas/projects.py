@@ -15,6 +15,16 @@ class Disk(BaseModel):
     quota: int
 
 
+class Lock(BaseModel):
+    """The session holding the project now (its exclusion constraint): whose, its state, until when."""
+
+    session_id: uuid.UUID
+    username: str
+    by: str
+    state: str
+    until: datetime
+
+
 class ProjectDetail(BaseModel):
     slug: str
     name: str
@@ -24,8 +34,7 @@ class ProjectDetail(BaseModel):
     last_used_at: datetime
     expires_at: datetime
     project_class: str = Field(serialization_alias="class")
-    # The session holding the project, once sessions exist (phase 3); null until then.
-    lock: None = None
+    lock: Lock | None = None
 
 
 class RepoLink(BaseModel):

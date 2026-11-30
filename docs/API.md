@@ -43,7 +43,9 @@ Convenções:
 
 ### `GET /v1/projects/{slug}`
 
-Só membros (`404` para os outros). `lock` é `null` até as sessões (fase 3).
+Só membros (`404` para os outros). `lock` é a sessão que segura o projeto agora (aberta, na fila,
+preparando ou marcada para este momento), com quem (`username` e o nome em `by`), o estado e até
+quando; `null` sem nenhuma.
 
 ```json
 {
@@ -55,7 +57,7 @@ Só membros (`404` para os outros). `lock` é `null` até as sessões (fase 3).
   "last_used_at": "2026-11-24T10:12:00-03:00",
   "expires_at": "2026-12-24T10:12:00-03:00",
   "class": "normal",
-  "lock": { "session_id": "…", "by": "Bruno", "state": "ready", "until": "2026-11-24T16:00:00-03:00" }
+  "lock": { "session_id": "…", "username": "bruno", "by": "Bruno", "state": "ready", "until": "2026-11-24T16:00:00-03:00" }
 }
 ```
 

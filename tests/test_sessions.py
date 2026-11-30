@@ -140,3 +140,18 @@ async def test_requests_are_audited_without_names(client, fakes, db_sessions, pr
     async with db_sessions() as db:
         actions = (await db.execute(text("SELECT action, target_kind FROM audit_events ORDER BY id"))).all()
     assert ("session.requested", "session") in actions
+
+
+async def test_the_project_shows_who_holds_it(client, fakes, project):
+    assert (await client.get("/v1/projects/painel", headers=bearer(*BIA))).json()["lock"] is None
+    session = (await client.post("/v1/sessions", json=ask(), headers=bearer(*ANA))).json()
+    lock = (await client.get("/v1/projects/painel", headers=bearer(*BIA))).json()["lock"]
+    assert (lock["session_id"], lock["username"], lock["by"], lock["state"]) == (
+        session["id"],
+        "ana",
+        "Ana",
+        "queued",
+    )
+    assert lock["until"]
+    await client.post(f"/v1/sessions/{session['id']}/end", headers=bearer(*ANA))
+    assert (await client.get("/v1/projects/painel", headers=bearer(*BIA))).json()["lock"] is None

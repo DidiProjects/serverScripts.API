@@ -1,4 +1,5 @@
 import uuid
+from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends
@@ -7,7 +8,7 @@ from pydantic import BaseModel
 from app.api.v1.dependencies import CurrentPerson, Db, MemberProject
 from app.api.v1.integrations import get_git_gateway, get_key_store, get_mailer, get_storage_gateway
 from app.core.errors import InvalidRequest
-from app.domain.schemas.projects import Disk, Member, ProjectDetail, Repo, RepoLink
+from app.domain.schemas.projects import Disk, Lock, Member, ProjectDetail, Repo, RepoLink
 from app.integrations.git_gateway.port import GitGateway
 from app.integrations.mail.port import Mailer
 from app.integrations.openbao.client import KeyStore
@@ -15,6 +16,7 @@ from app.integrations.storage_gateway.port import StorageGateway
 from app.repositories.people import PeopleRepository
 from app.repositories.projects import ProjectRepository
 from app.repositories.repos import RepoRepository
+from app.repositories.sessions import SessionRepository
 from app.services.audit import Actor, AuditService
 from app.services.notifications import Notifier
 from app.services.project_close import ProjectClosing
@@ -26,6 +28,18 @@ router = APIRouter(prefix="/v1/projects", tags=["projects"])
 @router.get("/{slug}")
 async def project(project: MemberProject, db: Db) -> ProjectDetail:
     members = await ProjectRepository(db).members(project.id)
+    now = datetime.now(UTC)
+    holder = await SessionRepository(db).holder(project.id, now, now + timedelta(seconds=1))
+    lock = None
+    if holder:
+        session, person = holder
+        lock = Lock(
+            session_id=session.id,
+            username=person.username,
+            by=person.display_name or person.username,
+            state=session.state,
+            until=session.period.upper,
+        )
     return ProjectDetail(
         slug=project.slug,
         name=project.name,
@@ -35,6 +49,7 @@ async def project(project: MemberProject, db: Db) -> ProjectDetail:
         last_used_at=project.last_used_at,
         expires_at=project.expires_at,
         project_class=project.project_class,
+        lock=lock,
     )
 
 
