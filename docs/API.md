@@ -313,12 +313,12 @@ arquivo.
 
 | Rota | Uso |
 |---|---|
-| `GET /admin/server` | ocupação por classe, saúde, linha do tempo do dia |
-| `POST /admin/server/pause`, `/resume` | pausar ou liberar novas sessões (drena o nó) |
-| `GET /admin/queue` | fila completa: sessões, lotes, reservas, com pessoa, projeto, classe, recursos, estado |
+| `GET /admin/server` | `paused`, núcleos do nó e em uso, uso por classe (`by_class`: núcleos e jobs), reservas de hoje, sessões por estado |
+| `POST /admin/server/pause`, `/resume` | pausar ou liberar: pausado, os nós de `ide` e `ide-net` ficam em `DRAIN` (sessões abertas seguem, nada novo começa) e `POST /v1/sessions` responde `503 server_paused`; `admin_settings.server.paused`; auditado |
+| `GET /admin/queue` | fila completa: sessões vivas (pessoa, projeto, classe do job, IDE, recursos, estado, previsão, fim, job) e reservas futuras; lotes entram na fase 8 |
 | `POST /admin/sessions/{id}/end` | encerra qualquer sessão |
-| `POST /admin/sessions/{id}/extend` | mais tempo |
-| `POST /admin/jobs/{id}/class` | muda a classe |
+| `POST /admin/sessions/{id}/extend` | `{ "hours": n }`: mais tempo, sem o teto de horas da pessoa; colisão com reserva ou com outra sessão do projeto continua `409 cannot_extend` |
+| `POST /admin/jobs/{id}/class` | `{ "job_class": "alta" \| "normal" \| "fundo" }`: QoS do job no Slurm (operador); auditado |
 | `GET/PUT /admin/settings` | limites, inatividade, antecedência, folga, alerta de saída, janela da IA |
 | `GET/PUT /admin/classes` | classes e quanto cada uma pode ocupar |
 | `GET /admin/projects` | projetos: membros, espaço, cota, último uso, expiração, classe, internet |

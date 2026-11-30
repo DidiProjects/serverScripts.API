@@ -196,3 +196,14 @@ class SessionRepository:
             .limit(100)
         )
         return list(rows)
+
+    async def live(self) -> list[tuple[SessionRow, ProjectRow, PersonRow]]:
+        """Every live session of the platform, the admin's queue."""
+        rows = await self.db.execute(
+            select(SessionRow, ProjectRow, PersonRow)
+            .join(ProjectRow, ProjectRow.id == SessionRow.project_id)
+            .join(PersonRow, PersonRow.id == SessionRow.person_id)
+            .where(SessionRow.state.in_([s.value for s in LIVE]))
+            .order_by(SessionRow.created_at)
+        )
+        return list(rows.tuples().all())

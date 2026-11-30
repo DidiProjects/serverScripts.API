@@ -4,7 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.middleware.access_log import AccessLogMiddleware
 from app.api.middleware.request_id import RequestIdMiddleware
 from app.api.v1.internal import keys, slurm_hooks
-from app.api.v1.routers import events, files, me, packages, projects, sessions, uploads
+from app.api.v1.routers import admin, events, files, me, packages, projects, sessions, uploads
 from app.core import errors
 from app.core.config import get_settings
 from app.core.logging import configure
@@ -34,6 +34,7 @@ def create_app() -> FastAPI:
     app.include_router(files.router)
     app.include_router(uploads.router)
     app.include_router(events.router)
+    app.include_router(admin.router)
     app.include_router(slurm_hooks.router)
     app.include_router(keys.router)
 

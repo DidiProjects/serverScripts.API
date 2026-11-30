@@ -52,6 +52,7 @@ def _job(raw: dict[str, Any]) -> JobInfo:
         comment=raw.get("comment") or None,
         exit_code=code,
         cpus=_number(raw.get("cpus")),
+        qos=raw.get("qos") or None,
     )
 
 
@@ -214,6 +215,15 @@ class SlurmClient:
             raise
         jobs = reply.get("jobs") or []
         return _usage(jobs[0]) if jobs else None
+
+    async def set_nodes_state(self, partition: str, state: str, reason: str) -> None:
+        for node in await self._partition_nodes(partition):
+            await self._call(
+                "POST", f"/node/{node['name']}", self.operator, json={"state": [state], "reason": reason}
+            )
+
+    async def set_qos(self, job_id: int, qos: str) -> None:
+        await self._call("POST", f"/job/{job_id}", self.operator, json={"qos": qos})
 
     async def close(self) -> None:
         await self.http.aclose()

@@ -19,13 +19,21 @@ class FakeSlurm:
         self.time_limits: dict[int, int] = {}
         self.comments: dict[int, str] = {}
         self.usage: dict[int, JobUsage] = {}
+        self.node_states: dict[str, tuple[str, str]] = {}
 
     async def submit(self, job: JobSpec, as_user: str) -> int:
         job_id = next(self._ids)
         self.jobs[job_id] = (
             job,
             as_user,
-            JobInfo(job_id=job_id, state="PENDING", user=as_user, partition=job.partition, cpus=job.cpus),
+            JobInfo(
+                job_id=job_id,
+                state="PENDING",
+                user=as_user,
+                partition=job.partition,
+                cpus=job.cpus,
+                qos=job.qos,
+            ),
         )
         return job_id
 
@@ -85,6 +93,15 @@ class FakeSlurm:
 
     async def job_usage(self, job_id: int) -> JobUsage | None:
         return self.usage.get(job_id)
+
+    async def set_nodes_state(self, partition: str, state: str, reason: str) -> None:
+        self.node_states[partition] = (state, reason)
+
+    async def set_qos(self, job_id: int, qos: str) -> None:
+        if job_id not in self.jobs:
+            raise SlurmError(f"slurmrestd POST /job/{job_id} -> 200 2017: Invalid job id specified")
+        spec, user, info = self.jobs[job_id]
+        self.jobs[job_id] = (replace(spec, qos=qos), user, replace(info, qos=qos))
 
     def set_state(self, job_id: int, state: str, **changes) -> None:
         spec, user, info = self.jobs[job_id]
