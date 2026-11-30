@@ -41,6 +41,7 @@ from app.integrations.prep_status import PrepStatus, PrepStatusFiles
 from app.integrations.slurm.port import JobSpec, Slurm, SlurmError
 from app.repositories.packages import PackageListRepository
 from app.repositories.people import PeopleRepository
+from app.repositories.projects import ProjectRepository
 from app.repositories.sessions import LockTaken, SessionRepository
 from app.repositories.settings import SettingsRepository
 from app.services.audit import Actor, AuditService
@@ -381,6 +382,7 @@ class SessionService:
                 started_at=started,
                 ends_at=started + timedelta(hours=float(session.hours)),
             )
+            await self._touch(project, now)
             state = State.STARTING
         if state is State.STARTING and status is not None and status.ready:
             await self._apply(session, Event.HUB_READY, now=now)
@@ -393,10 +395,17 @@ class SessionService:
                 owner.email, "session_ready", project=project.name, time=_shown(session.ends_at, "%H:%M")
             )
 
+    async def _touch(self, project, now: datetime) -> None:
+        """Retention counts from the last use (roadmap 7.3): a session starting or ending."""
+        days = (await self.settings.all())["retention.days"]
+        await ProjectRepository(self.sessions.db).touch(project.id, now, timedelta(days=days))
+
     async def _tell_ended(self, session, project, owner) -> None:
         """The members see it end; the person gets an e-mail unless they ended it themselves."""
         if State(session.state) is not State.ENDED:
             return
+        if session.started_at is not None:
+            await self._touch(project, session.ended_at or datetime.now(UTC))
         await self.notifier.event(
             {"project": project.slug},
             "session.ended",

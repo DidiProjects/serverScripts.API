@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
@@ -120,3 +120,24 @@ class ProjectRepository:
 
     async def update(self, project_id: uuid.UUID, **values) -> None:
         await self.db.execute(update(ProjectRow).where(ProjectRow.id == project_id).values(**values))
+
+    async def touch(self, project_id: uuid.UUID, now: datetime, retention: timedelta) -> None:
+        """A session used the project: its retention starts again (never shortened)."""
+        await self.db.execute(
+            update(ProjectRow)
+            .where(ProjectRow.id == project_id)
+            .values(
+                last_used_at=now,
+                expires_at=func.greatest(ProjectRow.expires_at, now + retention),
+                retention_warned_at=None,
+            )
+        )
+
+    async def expiring(self, until: datetime) -> list[ProjectRow]:
+        """Active projects whose expiry is at or before `until`, soonest first."""
+        rows = await self.db.scalars(
+            select(ProjectRow)
+            .where(ProjectRow.state == "active", ProjectRow.expires_at <= until)
+            .order_by(ProjectRow.expires_at)
+        )
+        return list(rows)

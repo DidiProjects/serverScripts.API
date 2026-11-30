@@ -41,6 +41,7 @@ from app.services.idle import IdleCheck
 from app.services.members import IdNumbering, MemberSync
 from app.services.notifications import Notifier
 from app.services.project_close import ProjectClosing, close_projects
+from app.services.retention import Retention
 from app.services.sessions import (
     build_session_service,
     end_warnings,
@@ -132,6 +133,15 @@ def close_projects_task(keys: KeyStore, gateway: StorageGateway) -> Task:
     return Task("close_projects", 60, run)
 
 
+def retention_task(keys: KeyStore, gateway: StorageGateway) -> Task:
+    async def run(db: AsyncSession) -> object:
+        projects = ProjectRepository(db)
+        closing = ProjectClosing(projects, AuditService(db), gateway, keys, Notifier(db, get_mailer()))
+        return await Retention(projects, SettingsRepository(db), closing).run()
+
+    return Task("retention", 3600, run)
+
+
 def reconcile_jobs_task(hub: Hub, slurm: Slurm) -> Task:
     async def run(db: AsyncSession) -> object:
         return await reconcile(build_session_service(db, hub, slurm))
@@ -157,6 +167,7 @@ async def main() -> None:
         sync_members_task(authentik),
         project_storage_task(get_key_store(), get_storage_gateway()),
         close_projects_task(get_key_store(), get_storage_gateway()),
+        retention_task(get_key_store(), get_storage_gateway()),
         start_scheduled_task(get_hub(), get_slurm()),
         end_warnings_task(get_hub(), get_slurm()),
         usage_report_task(get_hub(), get_slurm()),
