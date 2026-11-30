@@ -139,12 +139,34 @@ class SlurmClient:
         return result
 
     async def partition_cpus(self, partition: str) -> int:
+        return sum(_number(node.get("cpus")) or 0 for node in await self._partition_nodes(partition))
+
+    async def _partition_nodes(self, partition: str) -> list[dict[str, Any]]:
         reply = await self._call("GET", "/nodes/", self.operator)
-        return sum(
-            _number(node.get("cpus")) or 0
-            for node in reply.get("nodes") or []
-            if partition in (node.get("partitions") or [])
-        )
+        return [node for node in reply.get("nodes") or [] if partition in (node.get("partitions") or [])]
+
+    async def create_reservation(
+        self, name: str, user: str, start: datetime, minutes: int, cpus: int, partition: str
+    ) -> None:
+        # The body the INFRA queue test sends (step 6): cores on the partition's nodes, one person.
+        nodes = ",".join(node["name"] for node in await self._partition_nodes(partition))
+        body = {
+            "name": name,
+            "users": [user],
+            "node_list": nodes,
+            "core_count": {"set": True, "number": cpus},
+            "start_time": {"set": True, "number": int(start.timestamp())},
+            "duration": {"set": True, "number": minutes},
+        }
+        await self._call("POST", "/reservation", self.operator, json=body)
+
+    async def delete_reservation(self, name: str) -> None:
+        try:
+            await self._call("DELETE", f"/reservation/{name}", self.operator)
+        except SlurmError as error:
+            if "not found" in str(error).lower() or "invalid reservation" in str(error).lower():
+                return
+            raise
 
     async def close(self) -> None:
         await self.http.aclose()

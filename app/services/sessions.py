@@ -10,17 +10,21 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
+from sqlalchemy import text
+
 from app.core.errors import (
-    AppError,
     Forbidden,
     InvalidRequest,
     LimitExceeded,
     NotFound,
+    PlatformUnavailable,
     ProjectLocked,
+    SlotTaken,
     TooManySessions,
 )
 from app.core.logging import get_logger
 from app.core.principal import Person
+from app.domain.availability import align_up
 from app.domain.packages import invalid_names, normalized
 from app.domain.schemas.sessions import ProjectRef, Queue, Session, SessionRequest
 from app.domain.session_state import TERMINAL, EndReason, Event, InvalidTransition, State, next_state
@@ -33,6 +37,7 @@ from app.repositories.people import PeopleRepository
 from app.repositories.sessions import LockTaken, SessionRepository
 from app.repositories.settings import SettingsRepository
 from app.services.audit import Actor, AuditService
+from app.services.availability import AvailabilityService
 
 log = get_logger(__name__)
 
@@ -48,11 +53,9 @@ _FINISHED = {
     "NODE_FAIL",
     "BOOT_FAIL",
 }
+# pg_advisory_xact_lock key shared by every scheduling transaction (ARQUITETURA 8.1).
+SCHEDULE_LOCK = 0x5C4ED
 _FAILED = {"FAILED", "NODE_FAIL", "BOOT_FAIL", "OUT_OF_MEMORY"}
-
-
-class PlatformUnavailable(AppError):
-    code, status, title = "platform_unavailable", 503, "Plataforma indisponível"
 
 
 class SessionService:
@@ -88,8 +91,6 @@ class SessionService:
         self, person: Person, project: ProjectRow, request: SessionRequest, now: datetime | None = None
     ):
         now = now or datetime.now(UTC)
-        if request.mode != "asap":
-            raise InvalidRequest("Sessões com horário marcado chegam numa próxima versão.")
         limits = await self.settings.all()
         cpus, hours = limits["session.cpus"], limits["session.hours"]
         if (
@@ -104,6 +105,8 @@ class SessionService:
             raise TooManySessions(limit=limits["session.max_concurrent_per_person"])
 
         lists = await self._lists(project, request)
+        if request.mode == "scheduled":
+            return await self._schedule(row, project, request, lists, limits, now)
         preparing = any(lists.values())
         end = now + timedelta(hours=request.hours)
         values = {
@@ -144,6 +147,91 @@ class SessionService:
             await self._submit_prep(session, project, person.username, lists, limits["prep.limits"], now)
         else:
             await self._start_ide(session, project, person.username, now)
+        return session
+
+    async def _schedule(
+        self, row: PersonRow, project: ProjectRow, request: SessionRequest, lists, limits, now: datetime
+    ) -> SessionRow:
+        """A guaranteed time (ARQUITETURA 8.1): under the global scheduling lock, the period is
+        checked again, the session inserted (the project's lock decides) and the cores reserved in
+        Slurm for the person alone; if Slurm refuses, nothing stays."""
+        if request.start is None or request.start.tzinfo is None:
+            raise InvalidRequest("Informe o início, com fuso horário.")
+        start = request.start.astimezone(UTC)
+        slot = timedelta(minutes=limits["schedule.slot_minutes"])
+        lead = limits["schedule.lead_minutes"]
+        if (
+            align_up(start, slot) != start
+            or start < now + timedelta(minutes=lead["min"])
+            or start > now + timedelta(minutes=lead["max"])
+        ):
+            raise InvalidRequest(
+                "O início precisa cair num bloco de 30 min, com a antecedência permitida.",
+                slot_minutes=limits["schedule.slot_minutes"],
+                lead_minutes=[lead["min"], lead["max"]],
+            )
+        end = start + timedelta(hours=request.hours)
+        db = self.sessions.db
+        await db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": SCHEDULE_LOCK})
+        holder = await self.sessions.holder(project.id, start, end)
+        if holder:
+            held, by = holder
+            raise ProjectLocked(
+                "Outra sessão está aberta ou marcada neste projeto nesse período.",
+                locked_by=by.display_name or by.username,
+                until=held.period.upper.isoformat(),
+            )
+        free = AvailabilityService(self.slurm, self.sessions, self.settings)
+        if not await free.can_start(project, request.cpus, request.hours, start, now):
+            raise SlotTaken("Esse período não está mais livre. Escolha outro.")
+        project_id, slug, internet = project.id, project.slug, project.internet_access
+        values = {
+            "project_id": project_id,
+            "person_id": row.id,
+            "ide": request.ide,
+            "cpus": request.cpus,
+            "memory_mb": request.cpus * self.memory_mb_per_cpu,
+            "hours": Decimal(str(request.hours)),
+            "mode": "scheduled",
+            "internet": internet,
+            "state": State.SCHEDULED.value,
+            "expected_start": start,
+            "hub_server": slug,
+            "packages": lists,
+        }
+        try:
+            session = await self.sessions.create(values, start, end)
+        except LockTaken:
+            raise ProjectLocked("Outra sessão está aberta ou marcada neste projeto nesse período.") from None
+        name = f"sess-{session.id.hex[:16]}"
+        try:
+            await self.slurm.create_reservation(
+                name,
+                row.username,
+                start,
+                int(request.hours * 60),
+                request.cpus,
+                "ide-net" if internet else "ide",
+            )
+        except SlurmError as error:
+            await db.rollback()
+            log.warning("reservation refused", extra={"error": str(error)})
+            raise SlotTaken("Esse período não está mais livre. Escolha outro.") from None
+        await self.sessions.set(session.id, slurm_reservation=name)
+        await self.audit.record(
+            Actor("person", row.id),
+            "session.scheduled",
+            project_id=project_id,
+            target_kind="session",
+            target_ref=str(session.id),
+            details={
+                "ide": request.ide,
+                "cpus": request.cpus,
+                "hours": request.hours,
+                "start": start.isoformat(),
+            },
+        )
+        await db.commit()
         return session
 
     async def _lists(self, project: ProjectRow, request: SessionRequest) -> dict[str, list[str]]:
@@ -293,6 +381,13 @@ class SessionService:
         state = State(session.state)
         if state in TERMINAL:
             return
+        if state is State.SCHEDULED and session.slurm_reservation:
+            # The reservation goes first: a cancelled session must not keep holding cores.
+            try:
+                await self.slurm.delete_reservation(session.slurm_reservation)
+            except SlurmError as error:
+                log.error("reservation not deleted", extra={"error_type": type(error).__name__})
+                raise PlatformUnavailable("Não foi possível cancelar agora; tente de novo.") from None
         try:
             await self.hub.stop(owner.username, project.slug)
         except HubError as error:

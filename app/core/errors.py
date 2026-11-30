@@ -166,3 +166,7 @@ def install(app: FastAPI) -> None:
     app.add_exception_handler(AppError, _app_error)
     app.add_exception_handler(StarletteHTTPException, _http_error)
     app.add_exception_handler(RequestValidationError, _validation_error)
+
+
+class PlatformUnavailable(AppError):
+    code, status, title = "platform_unavailable", 503, "Plataforma indisponível"

@@ -4,14 +4,13 @@ it to the pure calculation (domain/availability.py)."""
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from app.core.errors import LimitExceeded
+from app.core.errors import LimitExceeded, PlatformUnavailable
 from app.core.logging import get_logger
 from app.domain.availability import Asap, Hold, Platform, Request, Window, asap, windows
 from app.infrastructure.database.models import ProjectRow
 from app.integrations.slurm.port import Slurm, SlurmError
 from app.repositories.sessions import SessionRepository
 from app.repositories.settings import SettingsRepository
-from app.services.sessions import PlatformUnavailable
 
 log = get_logger(__name__)
 
@@ -88,4 +87,14 @@ class AvailabilityService:
             asap=asap(request, platform, holds, locks, now),
             windows=windows(request, platform, holds, locks, now),
             slot_minutes=limits["schedule.slot_minutes"],
+        )
+
+    async def can_start(
+        self, project: ProjectRow, cpus: int, hours: float, start: datetime, now: datetime | None = None
+    ) -> bool:
+        """Whether a scheduled session may start exactly at `start` (a slot boundary)."""
+        found = await self.find(project, cpus, hours, start, 1, now)
+        slot = timedelta(minutes=found.slot_minutes)
+        return any(
+            w.start <= start < w.end and (start - w.start) % slot == timedelta(0) for w in found.windows
         )

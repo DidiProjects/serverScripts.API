@@ -193,3 +193,41 @@ async def test_reservations_and_node_cores_are_read_as_the_operator():
     assert [(r.name, r.cpus, r.end - r.start) for r in reservations] == [("s-1", 4, timedelta(hours=2))]
     assert cores == 16
     assert seen == [("/slurm/v0.0.45/reservations/", "scripts-api"), ("/slurm/v0.0.45/nodes/", "scripts-api")]
+
+
+async def test_a_reservation_is_the_body_the_infra_queue_test_sends():
+    seen = []
+
+    def handler(request):
+        seen.append((request.method, request.url.path, request.headers["X-SLURM-USER-NAME"], request.content))
+        if request.url.path.endswith("/nodes/"):
+            return httpx.Response(
+                200, json={"nodes": [{"name": "exec-node", "cpus": 16, "partitions": ["ide"]}]}
+            )
+        if request.method == "DELETE" and request.url.path.endswith("/gone"):
+            return httpx.Response(
+                200, json={"errors": [{"error_number": 2050, "description": "Reservation not found"}]}
+            )
+        return httpx.Response(200, json={"errors": []})
+
+    client = client_with(handler)
+    start = datetime(2026, 12, 1, 13, 0, tzinfo=UTC)
+    await client.create_reservation("sess-abc", "ana", start, 120, 4, "ide")
+    await client.delete_reservation("sess-abc")
+    await client.delete_reservation("gone")
+    await client.close()
+    posted = json.loads(seen[1][3])
+    assert posted == {
+        "name": "sess-abc",
+        "users": ["ana"],
+        "node_list": "exec-node",
+        "core_count": {"set": True, "number": 4},
+        "start_time": {"set": True, "number": int(start.timestamp())},
+        "duration": {"set": True, "number": 120},
+    }
+    assert [(m, p, u) for m, p, u, _ in seen] == [
+        ("GET", "/slurm/v0.0.45/nodes/", "scripts-api"),
+        ("POST", "/slurm/v0.0.45/reservation", "scripts-api"),
+        ("DELETE", "/slurm/v0.0.45/reservation/sess-abc", "scripts-api"),
+        ("DELETE", "/slurm/v0.0.45/reservation/gone", "scripts-api"),
+    ]

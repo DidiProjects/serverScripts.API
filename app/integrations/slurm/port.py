@@ -64,3 +64,13 @@ class Slurm(Protocol):
     async def partition_cpus(self, partition: str) -> int:
         """The cores of the nodes in `partition`, as the operator identity."""
         ...
+
+    async def create_reservation(
+        self, name: str, user: str, start: datetime, minutes: int, cpus: int, partition: str
+    ) -> None:
+        """Cores of `partition`'s nodes held for `user` alone from `start`, as the operator."""
+        ...
+
+    async def delete_reservation(self, name: str) -> None:
+        """As the operator; a reservation already gone is not an error."""
+        ...
