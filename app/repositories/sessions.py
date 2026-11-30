@@ -43,12 +43,14 @@ class SessionRepository:
         return row.tuples().first()
 
     async def locked_periods(
-        self, project_id: uuid.UUID, start: datetime, end: datetime
+        self, project_id: uuid.UUID, start: datetime, end: datetime, besides: uuid.UUID | None = None
     ) -> list[tuple[datetime, datetime]]:
-        """The periods the project's live sessions hold within [start, end) (the project's lock)."""
+        """The periods the project's live sessions (but `besides`) hold within [start, end): the
+        project's lock."""
         rows = await self.db.scalars(
             select(SessionRow.period).where(
                 SessionRow.project_id == project_id,
+                SessionRow.id != besides if besides else True,
                 SessionRow.state.in_([s.value for s in LIVE]),
                 text("sessions.period && tstzrange(:start, :end)").bindparams(start=start, end=end),
             )
@@ -157,3 +159,14 @@ class SessionRepository:
             )
             .limit(1)
         )
+
+    async def ending_by(self, until: datetime) -> list[tuple[SessionRow, ProjectRow, PersonRow]]:
+        """Open sessions whose end is at or before `until`: the ones to warn."""
+        rows = await self.db.execute(
+            select(SessionRow, ProjectRow, PersonRow)
+            .join(ProjectRow, ProjectRow.id == SessionRow.project_id)
+            .join(PersonRow, PersonRow.id == SessionRow.person_id)
+            .where(SessionRow.state.in_(["starting", "ready"]), SessionRow.ends_at <= until)
+            .order_by(SessionRow.ends_at)
+        )
+        return list(rows.tuples().all())

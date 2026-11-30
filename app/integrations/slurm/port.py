@@ -74,3 +74,12 @@ class Slurm(Protocol):
     async def delete_reservation(self, name: str) -> None:
         """As the operator; a reservation already gone is not an error."""
         ...
+
+    async def set_time_limit(self, job_id: int, minutes: int) -> None:
+        """The job's whole time limit (counted from its start), as the operator: people may only
+        lower their own."""
+        ...
+
+    async def set_cpus(self, job_id: int, cpus: int, as_user: str) -> None:
+        """The cores of the person's pending job; memory follows them (decision 12.22)."""
+        ...

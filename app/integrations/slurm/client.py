@@ -168,5 +168,16 @@ class SlurmClient:
                 return
             raise
 
+    async def set_time_limit(self, job_id: int, minutes: int) -> None:
+        # A flat job description, as the INFRA queue test sends for the operator's job update.
+        await self._call(
+            "POST", f"/job/{job_id}", self.operator, json={"time_limit": {"set": True, "number": minutes}}
+        )
+
+    async def set_cpus(self, job_id: int, cpus: int, as_user: str) -> None:
+        await self._call(
+            "POST", f"/job/{job_id}", as_user, json={"cpus_per_task": cpus, "minimum_cpus": cpus}
+        )
+
     async def close(self) -> None:
         await self.http.aclose()

@@ -10,6 +10,8 @@ from app.domain.schemas.sessions import (
     AsapEstimate,
     Availability,
     AvailabilityWindow,
+    ExtendRequest,
+    ResizeRequest,
     Session,
     SessionList,
     SessionRequest,
@@ -99,3 +101,23 @@ async def end_session(session_id: uuid.UUID, person: CurrentPerson, db: Db, sess
     await sessions.end(person, session, project, owner)
     await db.commit()
     return sessions.view(session, project, owner, None)
+
+
+@router.post("/{session_id}/extend")
+async def extend_session(
+    session_id: uuid.UUID, body: ExtendRequest, person: CurrentPerson, db: Db, sessions: Sessions
+) -> Session:
+    session, project, owner = await sessions.get_visible(person, session_id)
+    await sessions.extend(person, session, project, owner, body.hours)
+    session, project, owner = await sessions.sessions.get(session_id)
+    return await _view(sessions, session, project, owner)
+
+
+@router.post("/{session_id}/resize")
+async def resize_session(
+    session_id: uuid.UUID, body: ResizeRequest, person: CurrentPerson, db: Db, sessions: Sessions
+) -> Session:
+    session, project, owner = await sessions.get_visible(person, session_id)
+    await sessions.resize(person, session, project, owner, body.cpus)
+    await db.commit()
+    return await _view(sessions, session, project, owner)

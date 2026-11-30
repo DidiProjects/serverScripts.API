@@ -222,10 +222,10 @@ Com `state = ready`: `open_url` (link do JupyterHub para "Voltar ao IDE"), `ends
 | `GET /v1/sessions?state=past` | histórico, com `usage: { "max_memory_mb": 2150, "avg_cpus": 1.6 }` e `oversized: true` quando pediu bem mais que usou |
 | `GET /v1/sessions/{id}` | detalhe |
 | `GET /v1/sessions/{id}/progress` | SSE do progresso de subida (repasse do JupyterHub) |
-| `POST /v1/sessions/{id}/extend` | `{ "hours": 1 }`. `409 cannot_extend` se colidir com reserva ou agendamento, `422 limit_exceeded` acima de 12 h |
+| `POST /v1/sessions/{id}/extend` | `{ "hours": 1 }`, em passos de `session.extend_step_hours`, só com a sessão aberta (`starting`, `ready`). `409 cannot_extend` com `reason`: `taken` (outra sessão do projeto ou reserva precisa do tempo ou dos núcleos), `not_open`, `scheduled` (sessão marcada termina no horário marcado). `422 limit_exceeded` acima de `session.hours.max` no total |
 | `POST /v1/sessions/{id}/end` | encerra a própria sessão (`403` se for de outra pessoa) |
 | `POST /v1/sessions/{id}/cancel` | desiste de uma sessão agendada ou na fila |
-| `POST /v1/sessions/{id}/resize` | só na fila: troca o número de núcleos (ex.: "pedir 2 núcleos para começar antes") |
+| `POST /v1/sessions/{id}/resize` | `{ "cpus": 2 }`, só em `preparing` ou `queued`: troca o número de núcleos (ex.: "pedir 2 núcleos para começar antes"); o job continua no seu lugar da fila e a memória acompanha |
 | `GET /v1/sessions/{id}/preparation-log` | log da preparação de pacotes (só nomes de pacotes e mensagens do instalador, sem dados) |
 
 ---
