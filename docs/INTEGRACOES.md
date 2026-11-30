@@ -115,6 +115,14 @@ o `sssd` ainda não viu um membro novo do authentik); `exists` → `409 already_
 | `upload_open(project, tmp_id, length)`, `upload_append(tmp_id, offset, bytes)`, `upload_commit(tmp_id, dest, sha256)`, `upload_abort` | arquivo temporário dentro do projeto |
 | `usage(project)` | bytes usados |
 | `destroy(project)` | apaga tudo, sem listar (encerramento de projeto) |
+| `create(project, quota_bytes)` | como root, sem pessoa, com a chave no `X-Project-Key`: pasta cifrada do grupo sob cota XFS (INFRA 4.4). `exists` = já feita |
+| `quota(project[, quota_bytes])` | como root: `used` e `limit` como o XFS conta; com `quota_bytes`, troca o limite antes |
+
+**Criação (7.1):** a tarefa `project_storage` do worker (a cada 60 s) pega os projetos ativos sem
+`storage_ready_at`, lê a chave no OpenBao ou a cria, chama `create` com a cota do projeto e marca o
+projeto. Tudo pode ser repetido: a chave é lida antes de ser criada, e `exists` do gateway quer dizer
+que uma rodada anterior fez a pasta com essa mesma chave. A mesma tarefa atualiza `used_bytes` com o
+`quota` de cada projeto pronto.
 
 Não há `read`. Abrir e fechar a pasta gocryptfs é feito pelo próprio gateway, só pelo tempo da
 operação, com a chave que a API manda no cabeçalho `X-Project-Key` de cada chamada (o gateway não

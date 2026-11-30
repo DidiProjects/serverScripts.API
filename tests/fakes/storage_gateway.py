@@ -18,6 +18,9 @@ class FakeStorageGateway:
         self.meta: dict[str, dict[str, Any]] = {}
         self.calls: list[tuple[str, str, str]] = []
         self.keys_seen: list[str | None] = []
+        # project -> {"key", "limit"}: folders made by create.
+        self.created: dict[str, dict[str, Any]] = {}
+        self.fail_next: str | None = None
 
     def add_project(self, slug: str, members: dict[str, int]) -> None:
         self.members[slug] = members
@@ -149,6 +152,32 @@ class FakeStorageGateway:
             return {"ok": True}
         if op == "usage":
             return {"ok": True, "bytes": sum(e.get("size") or 0 for e in tree.values())}
+        raise GatewayRefused("not_found")
+
+    async def platform(self, op: str, project: str, key: str | None = None, **fields: Any) -> dict[str, Any]:
+        """create and quota as the real gateway answers them; `fail_next` makes the next call fail."""
+        self.calls.append((op, project, ""))
+        self.keys_seen.append(key)
+        if self.fail_next:
+            code, self.fail_next = self.fail_next, None
+            raise GatewayRefused(code)
+        if op == "create":
+            limit = fields.get("quota_bytes")
+            if not key or not isinstance(limit, int) or limit <= 0:
+                raise GatewayRefused("invalid_request")
+            if project in self.created:
+                raise GatewayRefused("exists")
+            self.created[project] = {"key": key, "limit": limit}
+            self.members.setdefault(project, {})
+            self.files.setdefault(project, {})
+            return {"ok": True}
+        if op == "quota":
+            if project not in self.created:
+                raise GatewayRefused("not_found")
+            if fields.get("quota_bytes") is not None:
+                self.created[project]["limit"] = fields["quota_bytes"]
+            used = sum(e.get("size") or 0 for e in self.files.get(project, {}).values())
+            return {"ok": True, "used": used, "limit": self.created[project]["limit"]}
         raise GatewayRefused("not_found")
 
     async def append(

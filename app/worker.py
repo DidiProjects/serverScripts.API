@@ -15,19 +15,22 @@ from dataclasses import dataclass
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.v1.integrations import get_hub, get_slurm
+from app.api.v1.integrations import get_hub, get_key_store, get_slurm, get_storage_gateway
 from app.core.config import get_settings, read_secret
 from app.core.logging import configure, get_logger
 from app.infrastructure.database.session import _sessions
 from app.integrations.authentik.client import AuthentikClient
 from app.integrations.authentik.port import Authentik
 from app.integrations.jupyterhub.port import Hub
+from app.integrations.openbao.client import KeyStore
 from app.integrations.slurm.port import Slurm
+from app.integrations.storage_gateway.port import StorageGateway
 from app.repositories.people import PeopleRepository
 from app.repositories.projects import ProjectRepository
 from app.repositories.settings import SettingsRepository
 from app.services.members import IdNumbering, MemberSync
 from app.services.sessions import build_session_service, reconcile
+from app.services.storage import ProjectStorage
 
 log = get_logger(__name__)
 
@@ -66,6 +69,13 @@ def sync_members_task(authentik: Authentik) -> Task:
     return Task("sync_members", 300, run)
 
 
+def project_storage_task(keys: KeyStore, gateway: StorageGateway) -> Task:
+    async def run(db: AsyncSession) -> object:
+        return await ProjectStorage(ProjectRepository(db), keys, gateway).run()
+
+    return Task("project_storage", 60, run)
+
+
 def reconcile_jobs_task(hub: Hub, slurm: Slurm) -> Task:
     async def run(db: AsyncSession) -> object:
         return await reconcile(build_session_service(db, hub, slurm))
@@ -87,7 +97,11 @@ async def main() -> None:
     settings = get_settings()
     configure(settings.LOG_LEVEL)
     authentik = AuthentikClient(settings.AUTHENTIK_API_URL, read_secret(settings.AUTHENTIK_API_TOKEN_FILE))
-    tasks = [sync_members_task(authentik), reconcile_jobs_task(get_hub(), get_slurm())]
+    tasks = [
+        sync_members_task(authentik),
+        project_storage_task(get_key_store(), get_storage_gateway()),
+        reconcile_jobs_task(get_hub(), get_slurm()),
+    ]
     log.info("worker started", extra={"tasks": [t.name for t in tasks]})
     await asyncio.gather(*(_loop(task) for task in tasks))
 
