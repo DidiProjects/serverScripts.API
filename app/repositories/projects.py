@@ -101,3 +101,22 @@ class ProjectRepository:
 
     async def set_used_bytes(self, project_id: uuid.UUID, used: int) -> None:
         await self.db.execute(update(ProjectRow).where(ProjectRow.id == project_id).values(used_bytes=used))
+
+    async def all_active(self) -> list[tuple[ProjectRow, int]]:
+        """Every active project, by slug, with its synced member count (the admin's list)."""
+        members = (
+            select(func.count())
+            .where(ProjectMemberRow.project_id == ProjectRow.id)
+            .correlate(ProjectRow)
+            .scalar_subquery()
+        )
+        rows = await self.db.execute(
+            select(ProjectRow, members)
+            .where(ProjectRow.state == "active")
+            .order_by(ProjectRow.slug)
+            .execution_options(populate_existing=True)
+        )
+        return [(project, count) for project, count in rows.all()]
+
+    async def update(self, project_id: uuid.UUID, **values) -> None:
+        await self.db.execute(update(ProjectRow).where(ProjectRow.id == project_id).values(**values))

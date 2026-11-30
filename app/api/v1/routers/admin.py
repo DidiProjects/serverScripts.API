@@ -7,13 +7,15 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends
 
 from app.api.v1.dependencies import Admin, Db
-from app.api.v1.integrations import get_hub, get_mailer, get_slurm
+from app.api.v1.integrations import get_hub, get_mailer, get_slurm, get_storage_gateway
 from app.domain.schemas.admin import (
     AdminExtend,
+    AdminProject,
     AdminQueue,
     ClassChange,
     ClassesChange,
     ClassLimit,
+    ProjectChange,
     Server,
     SettingsView,
 )
@@ -21,7 +23,12 @@ from app.domain.schemas.sessions import Session
 from app.integrations.jupyterhub.port import Hub
 from app.integrations.mail.port import Mailer
 from app.integrations.slurm.port import Slurm
+from app.integrations.storage_gateway.port import StorageGateway
+from app.repositories.people import PeopleRepository
+from app.repositories.projects import ProjectRepository
 from app.services.admin import AdminService
+from app.services.admin_projects import AdminProjects
+from app.services.audit import AuditService
 from app.services.sessions import build_session_service
 
 router = APIRouter(prefix="/v1/admin", tags=["admin"])
@@ -99,3 +106,20 @@ async def classes(admin: Admin, service: Service) -> list[ClassLimit]:
 @router.put("/classes")
 async def change_classes(body: ClassesChange, admin: Admin, service: Service) -> list[ClassLimit]:
     return await service.change_classes(admin, dict(body.limits))
+
+
+def admin_projects(db: Db, gateway: Annotated[StorageGateway, Depends(get_storage_gateway)]) -> AdminProjects:
+    return AdminProjects(ProjectRepository(db), PeopleRepository(db), AuditService(db), gateway)
+
+
+Projects = Annotated[AdminProjects, Depends(admin_projects)]
+
+
+@router.get("/projects")
+async def projects(admin: Admin, service: Projects) -> list[AdminProject]:
+    return await service.list()
+
+
+@router.put("/projects/{slug}")
+async def change_project(slug: str, body: ProjectChange, admin: Admin, service: Projects) -> AdminProject:
+    return await service.change(admin, slug, body)
