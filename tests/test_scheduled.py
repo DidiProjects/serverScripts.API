@@ -43,6 +43,9 @@ async def test_booking_reserves_the_cores_for_the_person_alone(client, fakes, pr
     assert reply.status_code == 201, reply.text
     body = reply.json()
     assert (body["state"], body["mode"], body["cpus"]) == ("scheduled", "scheduled", 4)
+    assert (
+        datetime.fromisoformat(body["queue"]["expected_start"]) == start
+    )  # the booked start, for the portal
 
     [reservation] = slurm.reservation_list
     assert (reservation.start, reservation.end, reservation.cpus) == (start, start + timedelta(hours=2), 4)
