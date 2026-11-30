@@ -51,6 +51,11 @@ class Settings(BaseSettings):
     # the INFRA Compose sets it from the same tags it pulls, for the admin's GET /admin/images.
     IDE_IMAGES: dict[str, str] = {}
     ACTIVITY_DIR: str = "/srv/exec/activity"
+    # AI batches (roadmap 8.2): their folders (items and answers), the Slurm user their jobs run as
+    # (no project, no network: INFRA), and the cores a job takes, which carry the model's memory.
+    LLM_DIR: str = "/srv/exec/llm"
+    LLM_SLURM_USER: str = "scripts-llm"
+    LLM_CPUS: int = 8
 
     STORAGE_GATEWAY_SOCKET: str = "/run/storage-gateway/gw.sock"
 

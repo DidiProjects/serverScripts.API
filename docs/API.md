@@ -240,9 +240,9 @@ Com `state = ready`: `open_url` (link do JupyterHub para "Voltar ao IDE"), `ends
 | `GET /v1/reservations` | reservas ativas do próprio serviço (token de *client credentials*; serviço cadastrado e ativo, senão `403`) |
 | `POST /v1/reservations` | `{ "start", "end", "cpus" }` (a memória vem com os núcleos), início e fim em blocos de 30 min com a antecedência de `schedule.lead_minutes`, até 24 h. Valida núcleos (`max_reservation_cpus` do serviço, senão o máximo de sessão: `422 limit_exceeded`), horas da semana (`weekly_hours`: `422 quota_exceeded`) e núcleos livres com a folga de agendamento, contra reservas, jobs e a janela da IA (`409 reservation_conflict`). Reserva no Slurm para a conta do serviço (`accounts`), sob a mesma trava do agendamento; some dos períodos livres de todos |
 | `DELETE /v1/reservations/{id}` | cancela (apaga a reserva no Slurm); `204` |
-| `POST /v1/llm/batches` | `{ "items": [{ "id": "…", "prompt": "…" }], "max_ai_minutes": 30, "callback_url": "…" }` |
-| `GET /v1/llm/batches/{id}` | estado, itens processados, interrupções |
-| `GET /v1/llm/batches/{id}/results` | respostas por item |
+| `POST /v1/llm/batches` | `{ "items": [{ "id": "…", "prompt": "…" }], "max_ai_minutes": 30, "callback_url": "…" }`: até 5000 itens com ids únicos; `max_ai_minutes` até o `llm_minutes_per_batch` do serviço (padrão 60: `422 limit_exceeded`). Vira um job na partição `llm`, classe `fundo`, na conta do serviço, como o usuário de IA da plataforma (`LLM_SLURM_USER`); `201` com o lote em `queued` |
+| `GET /v1/llm/batches/{id}` | `state` (`queued`, `running`, `preempted`, `done`, `timed_out`, `cancelled`, `failed`), `items_done`, `ai_seconds_used` (somado entre as execuções), `preemptions`; só o próprio serviço (outro: `404`) |
+| `GET /v1/llm/batches/{id}/results` | `{ "items": [{ "id", "response" }] }`, as respostas que já existem (mesmo com o lote rodando) |
 
 Webhooks opcionais para serviços (`callback_url`): `batch.finished`, `reservation.started`,
 assinados com `X-Signature: sha256=<HMAC>`.

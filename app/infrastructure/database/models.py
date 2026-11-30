@@ -190,3 +190,23 @@ class ReservationRow(Base):
     slurm_reservation: Mapped[str]
     state: Mapped[str]
     created_at: Mapped[datetime] = mapped_column(server_default="now()")
+
+
+class LlmBatchRow(Base):
+    __tablename__ = "llm_batches"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default="gen_random_uuid()"
+    )
+    client_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("clients.id"))
+    state: Mapped[str]
+    items_total: Mapped[int]
+    items_done: Mapped[int] = mapped_column(server_default="0")
+    max_ai_minutes: Mapped[int]
+    ai_seconds_used: Mapped[int] = mapped_column(server_default="0")
+    preemptions: Mapped[int] = mapped_column(server_default="0")
+    slurm_job_id: Mapped[int | None] = mapped_column(BigInteger)
+    run_started_at: Mapped[datetime | None]
+    callback_url: Mapped[str | None]
+    created_at: Mapped[datetime] = mapped_column(server_default="now()")
+    finished_at: Mapped[datetime | None]
