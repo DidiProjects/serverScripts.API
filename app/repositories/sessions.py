@@ -170,3 +170,14 @@ class SessionRepository:
             .order_by(SessionRow.ends_at)
         )
         return list(rows.tuples().all())
+
+    async def ready(self) -> list[tuple[SessionRow, ProjectRow, PersonRow]]:
+        """Sessions with their IDE open: the ones whose inactivity is counted."""
+        rows = await self.db.execute(
+            select(SessionRow, ProjectRow, PersonRow)
+            .join(ProjectRow, ProjectRow.id == SessionRow.project_id)
+            .join(PersonRow, PersonRow.id == SessionRow.person_id)
+            .where(SessionRow.state == "ready")
+            .order_by(SessionRow.created_at)
+        )
+        return list(rows.tuples().all())

@@ -284,8 +284,14 @@ commit. Se o Slurm recusar, a transação é desfeita e a resposta é `409 slot_
 
 Uma sessão `ready` está **ociosa** num minuto quando:
 - `last_activity` do JupyterHub tem mais de 1 min (nenhum navegador ativo), **e**
-- o uso de CPU do job no último minuto está abaixo de 5% de um núcleo (amostra via `sstat` com o
-  JWT do operador; alternativa: agente de cgroup no `slurmd`).
+- o uso de CPU do job no último minuto está abaixo de 5% de um núcleo. A amostra vem do agente de
+  atividade no `slurmd` (root, a cada 30 s grava o tempo de CPU do cgroup de cada job em
+  `ACTIVITY_DIR/<job>.json`, montado só leitura na API; INTEGRACOES.md, seção 1). Não `sstat`:
+  exigiria um cliente Slurm da versão do cluster na imagem da API e o `slurmd` aceitando o JWT, e
+  a sessão não escreve nesse diretório, então ninguém finge atividade.
+
+Sem duas amostras (agente parado ou atrasado) o minuto é desconhecido e a contagem fica como está:
+falta de amostra nunca encerra uma sessão.
 
 Minutos ociosos seguidos ≥ 20: aviso (e-mail + evento + aviso no IDE). ≥ 30: encerra com
 `end_reason = idle`. Qualquer minuto não ocioso zera a contagem. Os limiares vêm de

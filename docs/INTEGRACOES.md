@@ -30,7 +30,7 @@ Padrão para todos:
 | `partition_cpus(partition)` | `GET /slurm/v0.0.45/nodes/` (operador): soma dos `cpus` dos nós da partição |
 | `set_node_state(drain / resume)` | `POST /slurm/v0.0.45/node/{name}` |
 | `job_usage(id)` | `GET /slurmdb/v0.0.45/job/{id}` |
-| `cpu_sample(id)` | CLI `sstat --json -j <id>` com `SLURM_JWT` (não há equivalente na REST) |
+| `set_comment(id, comment)` | `POST /slurm/v0.0.45/job/{id}` (operador) com `{"comment": …}`: `exec-idle:<epoch>` no aviso de inatividade, `""` quando a contagem zera (o teste da fila do INFRA faz a mesma chamada) |
 | `qos_get / qos_set` | `GET/POST /slurmdb/v0.0.45/qos/` |
 | `ensure_account(project / client)` | `POST /slurmdb/v0.0.45/accounts/`, `/associations/` |
 
@@ -38,6 +38,12 @@ Padrão para todos:
 assinado com a chave de `SLURM_JWT_KEY_FILE`, `sun` = username, `exp` = agora + 60 s. Gerado a cada
 chamada em `integrations/slurm/jwt.py`. As chamadas "(operador)" e as reservas usam o usuário
 `scripts-api` da fila (AdminLevel=Operator, sem poder submeter jobs; serverScripts.INFRA PR 1.6).
+
+**Atividade dos jobs de sessão** (`integrations/job_activity.py`, para a inatividade): um agente
+root no `slurmd` grava a cada 30 s, para cada job de sessão, `ACTIVITY_DIR/<job id>.json` com
+`{"cpu_seconds": <usage_usec do cpu.stat do cgroup do job / 1e6>, "at": <epoch>}`, numa pasta
+montada só leitura na API (`ACTIVITY_DIR`, padrão `/srv/exec/activity`). Arquivo ausente, pela
+metade ou fora desse formato conta como sem amostra. O agente é do serverScripts.INFRA (pendente).
 
 **Preparação de pacotes** (serverScripts.INFRA PR 3.6, `images/slurm/prep.sh`): `submit` como a
 pessoa, com `partition: prep`, `qos: normal`, `account: proj-<slug>`, `cpus_per_task` e

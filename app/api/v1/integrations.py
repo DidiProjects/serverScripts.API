@@ -5,6 +5,7 @@ from functools import lru_cache
 
 from app.core.config import get_settings, read_secret
 from app.infrastructure.events import EventBroker
+from app.integrations.job_activity import JobActivity, JobActivityFiles
 from app.integrations.jupyterhub.client import HubClient
 from app.integrations.jupyterhub.port import Hub
 from app.integrations.mail.client import LogMailer, SmtpMailer
@@ -28,6 +29,11 @@ def get_slurm() -> Slurm:
     settings = get_settings()
     key = open(settings.SLURM_JWT_KEY_FILE, "rb").read()  # noqa: SIM115  (read once, binary)
     return SlurmClient(settings.SLURMRESTD_URL, key, settings.SLURM_OPERATOR_USER)
+
+
+@lru_cache
+def get_job_activity() -> JobActivity:
+    return JobActivityFiles(get_settings().ACTIVITY_DIR)
 
 
 @lru_cache

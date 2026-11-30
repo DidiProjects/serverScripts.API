@@ -179,5 +179,9 @@ class SlurmClient:
             "POST", f"/job/{job_id}", as_user, json={"cpus_per_task": cpus, "minimum_cpus": cpus}
         )
 
+    async def set_comment(self, job_id: int, comment: str) -> None:
+        # The call and body the INFRA queue test makes for the idle notice.
+        await self._call("POST", f"/job/{job_id}", self.operator, json={"comment": comment})
+
     async def close(self) -> None:
         await self.http.aclose()

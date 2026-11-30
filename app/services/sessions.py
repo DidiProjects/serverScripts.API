@@ -30,7 +30,7 @@ from app.core.logging import get_logger
 from app.core.principal import Person
 from app.domain.availability import align_up
 from app.domain.packages import invalid_names, normalized
-from app.domain.schemas.sessions import ProjectRef, Queue, Session, SessionRequest
+from app.domain.schemas.sessions import Idle, ProjectRef, Queue, Session, SessionRequest
 from app.domain.session_state import TERMINAL, EndReason, Event, InvalidTransition, State, next_state
 from app.infrastructure.database.models import PersonRow, ProjectRow, SessionRow
 from app.integrations.jupyterhub.port import Hub, HubError
@@ -631,7 +631,12 @@ class SessionService:
     # --- reading ---------------------------------------------------------------------------------
 
     def view(
-        self, session: SessionRow, project: ProjectRow, owner: PersonRow, hub_url: str | None
+        self,
+        session: SessionRow,
+        project: ProjectRow,
+        owner: PersonRow,
+        hub_url: str | None,
+        idle_rules: tuple[int, int] | None = None,
     ) -> Session:
         state = State(session.state)
         return Session(
@@ -653,7 +658,14 @@ class SessionService:
             open_url=f"{self.hub_public_url}/{hub_url.lstrip('/')}"
             if state is State.READY and hub_url
             else None,
+            idle=Idle(minutes=session.idle_minutes, warn_at=idle_rules[0], end_at=idle_rules[1])
+            if state is State.READY and session.idle_minutes and idle_rules
+            else None,
         )
+
+    async def idle_rules(self) -> tuple[int, int]:
+        limits = await self.settings.all()
+        return limits["idle.warn_minutes"], limits["idle.end_minutes"]
 
     async def get_visible(self, person: Person, session_id: uuid.UUID):
         found = await self.sessions.get(session_id)

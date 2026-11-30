@@ -43,7 +43,8 @@ Sessions = Annotated[SessionService, Depends(service)]
 
 async def _view(sessions: SessionService, session, project, owner) -> Session:
     status = await sessions.hub.server(owner.username, project.slug)
-    return sessions.view(session, project, owner, status.url if status else None)
+    rules = await sessions.idle_rules()
+    return sessions.view(session, project, owner, status.url if status else None, rules)
 
 
 @router.post("", status_code=201)

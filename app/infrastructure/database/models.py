@@ -123,6 +123,8 @@ class SessionRow(Base):
     prep_failed: Mapped[Any | None] = mapped_column(JSONB)
     idle_minutes: Mapped[int] = mapped_column(server_default="0")
     idle_warned_at: Mapped[datetime | None]
+    cpu_seconds: Mapped[float | None]
+    cpu_sampled_at: Mapped[datetime | None]
     usage_max_mem_mb: Mapped[int | None]
     usage_avg_cpus: Mapped[Decimal | None] = mapped_column(Numeric(5, 2))
     created_at: Mapped[datetime] = mapped_column(server_default="now()")

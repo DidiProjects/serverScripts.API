@@ -83,3 +83,7 @@ class Slurm(Protocol):
     async def set_cpus(self, job_id: int, cpus: int, as_user: str) -> None:
         """The cores of the person's pending job; memory follows them (decision 12.22)."""
         ...
+
+    async def set_comment(self, job_id: int, comment: str) -> None:
+        """The job's comment, as the operator: how the IDE learns of an idle warning."""
+        ...

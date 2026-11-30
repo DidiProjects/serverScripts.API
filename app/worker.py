@@ -15,12 +15,13 @@ from dataclasses import dataclass
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.v1.integrations import get_hub, get_key_store, get_slurm, get_storage_gateway
+from app.api.v1.integrations import get_hub, get_job_activity, get_key_store, get_slurm, get_storage_gateway
 from app.core.config import get_settings, read_secret
 from app.core.logging import configure, get_logger
 from app.infrastructure.database.session import _sessions
 from app.integrations.authentik.client import AuthentikClient
 from app.integrations.authentik.port import Authentik
+from app.integrations.job_activity import JobActivity
 from app.integrations.jupyterhub.port import Hub
 from app.integrations.openbao.client import KeyStore
 from app.integrations.slurm.port import Slurm
@@ -28,6 +29,7 @@ from app.integrations.storage_gateway.port import StorageGateway
 from app.repositories.people import PeopleRepository
 from app.repositories.projects import ProjectRepository
 from app.repositories.settings import SettingsRepository
+from app.services.idle import IdleCheck
 from app.services.members import IdNumbering, MemberSync
 from app.services.sessions import build_session_service, end_warnings, reconcile, start_scheduled
 from app.services.storage import ProjectStorage
@@ -90,6 +92,13 @@ def end_warnings_task(hub: Hub, slurm: Slurm) -> Task:
     return Task("end_warnings", 60, run)
 
 
+def idle_check_task(hub: Hub, slurm: Slurm, activity: JobActivity) -> Task:
+    async def run(db: AsyncSession) -> object:
+        return await IdleCheck(build_session_service(db, hub, slurm), activity).run()
+
+    return Task("idle_check", 60, run)
+
+
 def reconcile_jobs_task(hub: Hub, slurm: Slurm) -> Task:
     async def run(db: AsyncSession) -> object:
         return await reconcile(build_session_service(db, hub, slurm))
@@ -116,6 +125,7 @@ async def main() -> None:
         project_storage_task(get_key_store(), get_storage_gateway()),
         start_scheduled_task(get_hub(), get_slurm()),
         end_warnings_task(get_hub(), get_slurm()),
+        idle_check_task(get_hub(), get_slurm(), get_job_activity()),
         reconcile_jobs_task(get_hub(), get_slurm()),
     ]
     log.info("worker started", extra={"tasks": [t.name for t in tasks]})

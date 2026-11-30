@@ -17,6 +17,7 @@ class FakeSlurm:
         self.reservation_users: dict[str, str] = {}
         self.refuse_reservations = False
         self.time_limits: dict[int, int] = {}
+        self.comments: dict[int, str] = {}
 
     async def submit(self, job: JobSpec, as_user: str) -> int:
         job_id = next(self._ids)
@@ -75,6 +76,11 @@ class FakeSlurm:
         if info.state != "PENDING":
             raise SlurmError(f"slurmrestd POST /job/{job_id} -> 200 2016: Job is no longer pending")
         self.jobs[job_id] = (replace(spec, cpus=cpus), user, replace(info, cpus=cpus))
+
+    async def set_comment(self, job_id: int, comment: str) -> None:
+        if job_id not in self.jobs:
+            raise SlurmError(f"slurmrestd POST /job/{job_id} -> 200 2017: Invalid job id specified")
+        self.comments[job_id] = comment
 
     def set_state(self, job_id: int, state: str, **changes) -> None:
         spec, user, info = self.jobs[job_id]
