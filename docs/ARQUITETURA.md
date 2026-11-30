@@ -259,8 +259,8 @@ possíveis, em blocos de 30 min.
 
 1. A linha do tempo da janela é dividida em blocos de 30 min.
 2. Para cada bloco, a capacidade disponível para agendamento é:
-   `capacidade do nó − reservas existentes (serviços, outras sessões marcadas, janela da IA se for
-   garantida) − folga sempre livre (4 CPUs, 16 GB)`.
+   `capacidade do nó − reservas existentes (serviços, outras sessões marcadas, janela da IA,
+   llm.window, contada todo dia porque o Slurm só lista a próxima ocorrência) − folga sempre livre (4 CPUs, 16 GB)`.
 3. Um início é possível se **todos** os blocos da duração têm núcleos suficientes **e** o
    projeto não está trancado em nenhum deles.
 4. O resultado é agrupado em faixas para o front ("hoje das 14h às 18h, amanhã a partir das 8h").

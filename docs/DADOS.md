@@ -264,6 +264,7 @@ CREATE TABLE events_outbox (
 | `prep.limits` | `{ "cpus": 2, "minutes": 30 }` |
 | `estimate.notify_earlier_minutes` | 30 |
 | `server.paused` | `false` (6.1: pausa do admin) |
+| `llm.window` | ausente: `{ "start": "HH:MM" (UTC), "hours", "cpus" }` reserva os núcleos da IA todo dia; os períodos livres descontam (6.2) |
 | `project.default_quota_bytes` | 20 GB |
 | `retention.days`, `retention.warn_days` | 30, 7 |
 | `egress.alert_bytes_per_day` | 50 MB |

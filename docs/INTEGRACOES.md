@@ -22,7 +22,7 @@ Padrão para todos:
 | `list_jobs(since)` | `GET /slurm/v0.0.45/jobs/?update_time=` (operador) |
 | `set_time_limit(id, minutes)` | `POST /slurm/v0.0.45/job/{id}` (operador) com `{"time_limit": …}`: a pessoa só pode baixar o próprio limite; o corpo é plano, como o teste da fila do INFRA envia ao mudar o `comment` do job |
 | `set_cpus(id, cpus, as_user)` | `POST /slurm/v0.0.45/job/{id}` com `cpus_per_task` e `minimum_cpus`, job pendente da pessoa |
-| `update_job(id, qos / hold)` | `POST /slurm/v0.0.45/job/{id}` |
+| `update_job(id, hold)` | `POST /slurm/v0.0.45/job/{id}` |
 | `cancel(id, as_user)` | `DELETE /slurm/v0.0.45/job/{id}` |
 | `create_reservation(name, user, start, minutes, cpus, partition)` | `POST /slurm/v0.0.45/reservation` (operador) com `name`, `users`, `node_list` (os nós da partição), `core_count`, `start_time`, `duration` em minutos: o corpo do passo 6 do teste da fila do INFRA |
 | `delete_reservation(name)` | `DELETE /slurm/v0.0.45/reservation/{name}` (operador); reserva inexistente não é erro |
@@ -32,7 +32,7 @@ Padrão para todos:
 | `set_qos(id, qos)` | `POST /slurm/v0.0.45/job/{id}` (operador) com `{"qos": ...}` |
 | `job_usage(id)` | `GET /slurmdb/v0.0.45/job/{id}` (operador): `time.total` / `time.elapsed` = núcleos em média; maior `steps[].tres.consumed.max` do tipo `mem` (bytes) = pico de memória; sem `elapsed` ou sem passos, ainda não contabilizado |
 | `set_comment(id, comment)` | `POST /slurm/v0.0.45/job/{id}` (operador) com `{"comment": …}`: `exec-idle:<epoch>` no aviso de inatividade, `""` quando a contagem zera (o teste da fila do INFRA faz a mesma chamada) |
-| `qos_get / qos_set` | `GET/POST /slurmdb/v0.0.45/qos/` |
+| `classes()` / `set_class_cpus(name, cpus)` | `GET/POST /slurmdb/v0.0.45/qos/` (operador): prioridade e `limits.max.tres.total` de tipo `cpu` (GrpTRES); `-1` tira o limite |
 | `ensure_account(project / client)` | `POST /slurmdb/v0.0.45/accounts/`, `/associations/` |
 
 **Autenticação:** cabeçalhos `X-SLURM-USER-NAME` e `X-SLURM-USER-TOKEN`; o token é um JWT HS256

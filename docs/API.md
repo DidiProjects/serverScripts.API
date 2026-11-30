@@ -319,8 +319,8 @@ arquivo.
 | `POST /admin/sessions/{id}/end` | encerra qualquer sessão |
 | `POST /admin/sessions/{id}/extend` | `{ "hours": n }`: mais tempo, sem o teto de horas da pessoa; colisão com reserva ou com outra sessão do projeto continua `409 cannot_extend` |
 | `POST /admin/jobs/{id}/class` | `{ "job_class": "alta" \| "normal" \| "fundo" }`: QoS do job no Slurm (operador); auditado |
-| `GET/PUT /admin/settings` | limites, inatividade, antecedência, folga, alerta de saída, janela da IA |
-| `GET/PUT /admin/classes` | classes e quanto cada uma pode ocupar |
+| `GET/PUT /admin/settings` | as chaves editáveis de `admin_settings` (limites, inatividade, antecedência, folga, retenção, alerta de saída, `llm.window`); `PUT` parcial, conferido inteiro (mínimo ≤ padrão ≤ máximo, aviso antes do fim, antecedência ≥ um bloco); erro em `fields` por chave, sem ecoar o valor; auditado. `server.paused` e memória por núcleo não se editam aqui |
+| `GET/PUT /admin/classes` | `alta`, `normal`, `fundo`: prioridade e `max_cpus` (GrpTRES de CPU da QoS no Slurm; `null` = sem limite). `PUT { "limits": { "fundo": 4 } }`; auditado |
 | `GET /admin/projects` | projetos: membros, espaço, cota, último uso, expiração, classe, internet |
 | `PUT /admin/projects/{slug}` | cota, classe `alta` com data de volta, estender retenção, `internet_access` (plano, decisão 12.24; auditado) |
 | `DELETE /admin/projects/{slug}` | encerra o projeto |

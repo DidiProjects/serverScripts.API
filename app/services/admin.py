@@ -5,10 +5,11 @@ import uuid
 from collections import Counter, defaultdict
 from datetime import UTC, datetime, timedelta
 
-from app.core.errors import NotFound, PlatformUnavailable
+from app.core.errors import InvalidRequest, NotFound, PlatformUnavailable
 from app.core.logging import get_logger
 from app.core.principal import Person
-from app.domain.schemas.admin import AdminQueue, ClassUse, Hold, QueueEntry, Server
+from app.domain.schemas.admin import AdminQueue, ClassLimit, ClassUse, Hold, QueueEntry, Server
+from app.domain.settings import EDITABLE, InvalidSetting, merged
 from app.integrations.slurm.port import SlurmError
 from app.services.audit import Actor
 from app.services.availability import HOLDING, SESSION_PARTITION
@@ -17,6 +18,7 @@ from app.services.sessions import SessionService
 log = get_logger(__name__)
 # The partitions whose nodes run sessions: pausing drains them.
 SESSION_PARTITIONS = ("ide", "ide-net")
+JOB_CLASSES = ("alta", "normal", "fundo")
 
 
 class AdminService:
@@ -125,3 +127,53 @@ class AdminService:
             details={"class": job_class},
         )
         await self.sessions.sessions.db.commit()
+
+    # --- settings and classes (roadmap 6.2) ------------------------------------------------------
+
+    async def editable_settings(self) -> dict:
+        stored = await self.settings.all()
+        return {key: stored.get(key) for key in sorted(EDITABLE)}
+
+    async def change_settings(self, admin: Person, changes: dict) -> dict:
+        """Checked whole against the stored values (domain/settings.py); audited by key, with the
+        new values, which are limits and never about files."""
+        current = await self.settings.all()
+        try:
+            result = merged(current, changes)
+        except InvalidSetting as error:
+            raise InvalidRequest("Configuração inválida.", fields=error.fields) from None
+        actor = await self.actor(admin)
+        changed = {key: result[key] for key in changes if result[key] != current.get(key)}
+        for key, value in changed.items():
+            await self.settings.set(key, value, actor.id)
+        if changed:
+            await self.sessions.audit.record(actor, "settings.changed", details=_flat(changed))
+        await self.sessions.sessions.db.commit()
+        return await self.editable_settings()
+
+    async def classes(self) -> list[ClassLimit]:
+        found = await self._slurm(self.slurm.classes())
+        return [
+            ClassLimit(job_class=c.name, priority=c.priority, max_cpus=c.max_cpus)
+            for c in sorted(found, key=lambda c: -c.priority)
+            if c.name in JOB_CLASSES
+        ]
+
+    async def change_classes(self, admin: Person, limits: dict[str, int | None]) -> list[ClassLimit]:
+        actor = await self.actor(admin)
+        for name, cpus in limits.items():
+            await self._slurm(self.slurm.set_class_cpus(name, cpus))
+        await self.sessions.audit.record(actor, "classes.changed", details=limits)
+        await self.sessions.sessions.db.commit()
+        return await self.classes()
+
+
+def _flat(values: dict, prefix: str = "") -> dict:
+    """Audit details are flat: {"session.cpus": {"max": 8}} becomes {"session.cpus.max": 8}."""
+    result = {}
+    for key, value in values.items():
+        if isinstance(value, dict):
+            result |= _flat(value, f"{prefix}{key}.")
+        else:
+            result[f"{prefix}{key}"] = value
+    return result

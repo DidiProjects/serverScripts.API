@@ -12,7 +12,7 @@ from typing import Any
 import httpx
 
 from app.integrations.slurm.jwt import slurm_token
-from app.integrations.slurm.port import JobInfo, JobSpec, JobUsage, Reservation, SlurmError
+from app.integrations.slurm.port import JobClass, JobInfo, JobSpec, JobUsage, Reservation, SlurmError
 
 API = "/slurm/v0.0.45"
 DB_API = "/slurmdb/v0.0.45"
@@ -224,6 +224,24 @@ class SlurmClient:
 
     async def set_qos(self, job_id: int, qos: str) -> None:
         await self._call("POST", f"/job/{job_id}", self.operator, json={"qos": qos})
+
+    async def classes(self) -> list[JobClass]:
+        reply = await self._call("GET", "/qos/", self.operator, db=True)
+        result = []
+        for raw in reply.get("qos") or []:
+            total = ((((raw.get("limits") or {}).get("max") or {}).get("tres") or {}).get("total")) or []
+            cpus = next((_number(t.get("count")) for t in total if t.get("type") == "cpu"), None)
+            priority = _number(raw.get("priority")) or 0
+            result.append(JobClass(name=raw.get("name", ""), priority=priority, max_cpus=cpus))
+        return result
+
+    async def set_class_cpus(self, name: str, max_cpus: int | None) -> None:
+        # GrpTRES is limits.max.tres.total in slurmdbd's QoS; -1 clears a TRES limit.
+        count = max_cpus if max_cpus is not None else -1
+        body = {
+            "qos": [{"name": name, "limits": {"max": {"tres": {"total": [{"type": "cpu", "count": count}]}}}}]
+        }
+        await self._call("POST", "/qos/", self.operator, json=body, db=True)
 
     async def close(self) -> None:
         await self.http.aclose()

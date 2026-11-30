@@ -2,7 +2,7 @@ import itertools
 from dataclasses import replace
 from datetime import datetime, timedelta
 
-from app.integrations.slurm.port import JobInfo, JobSpec, JobUsage, Reservation, SlurmError
+from app.integrations.slurm.port import JobClass, JobInfo, JobSpec, JobUsage, Reservation, SlurmError
 
 
 class FakeSlurm:
@@ -20,6 +20,11 @@ class FakeSlurm:
         self.comments: dict[int, str] = {}
         self.usage: dict[int, JobUsage] = {}
         self.node_states: dict[str, tuple[str, str]] = {}
+        self.class_list: dict[str, JobClass] = {
+            "alta": JobClass("alta", 1000, None),
+            "normal": JobClass("normal", 100, None),
+            "fundo": JobClass("fundo", 0, None),
+        }
 
     async def submit(self, job: JobSpec, as_user: str) -> int:
         job_id = next(self._ids)
@@ -102,6 +107,12 @@ class FakeSlurm:
             raise SlurmError(f"slurmrestd POST /job/{job_id} -> 200 2017: Invalid job id specified")
         spec, user, info = self.jobs[job_id]
         self.jobs[job_id] = (replace(spec, qos=qos), user, replace(info, qos=qos))
+
+    async def classes(self) -> list[JobClass]:
+        return list(self.class_list.values())
+
+    async def set_class_cpus(self, name: str, max_cpus: int | None) -> None:
+        self.class_list[name] = replace(self.class_list[name], max_cpus=max_cpus)
 
     def set_state(self, job_id: int, state: str, **changes) -> None:
         spec, user, info = self.jobs[job_id]
