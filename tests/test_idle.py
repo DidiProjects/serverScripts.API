@@ -83,7 +83,7 @@ async def test_warned_at_20_cleared_by_activity_and_ended_at_30(client, fakes, p
     end_at = NOW + timedelta(minutes=21 + 10)
     assert datetime.fromisoformat(warning["end_at"]) == end_at
     assert slurm.comments[job_id] == f"exec-idle:{int(end_at.timestamp())}"
-    [(to, subject, body)] = mailer.sent
+    [(to, subject, body)] = [m for m in mailer.sent if "parada" in m[1]]
     assert (to, "parada" in subject, "Painel" in body) == ("ana@example.org", True, True)
 
     # A script starts: the count and the IDE notice go away.

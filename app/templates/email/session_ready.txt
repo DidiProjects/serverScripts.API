@@ -1,0 +1,4 @@
+Sua sessão em $project está pronta
+
+Sua sessão no projeto $project está pronta e fica aberta até $time.
+Abra pelo portal, em "Voltar ao IDE".

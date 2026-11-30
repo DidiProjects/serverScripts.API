@@ -196,9 +196,14 @@ Os registros de `fetch` e `push` chegam por `POST /internal/egress/events` (`sou
 
 ---
 
-## 7. SMTP (`integrations/smtp`)
+## 7. SMTP (`integrations/mail`)
 
-`aiosmtplib`, com modelos de e-mail em `app/templates/email/` (texto e HTML), em português.
+`smtplib` com STARTTLS numa thread (`SmtpMailer`); sem `SMTP_HOST`, só registra o assunto no log
+(`LogMailer`). Modelos em `app/templates/email/`, em português: `<modelo>.txt` (assunto, linha em
+branco, texto) e `<modelo>.html`, montados por `services/emails.py`. Cada modelo aceita só os
+valores que nomeia (`project`, `time`, `date_time`, `minutes`, `reason`, `packages`, `days`, `by`),
+todos obrigatórios; valor com cara de caminho (barra entre letras ou contrabarra) é recusado, e no
+HTML todo valor é escapado.
 
 | Modelo | Quando |
 |---|---|
