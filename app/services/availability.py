@@ -1,0 +1,91 @@
+"""GET /v1/sessions/availability (roadmap 4.1): loads Slurm's and the database's picture and hands
+it to the pure calculation (domain/availability.py)."""
+
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+
+from app.core.errors import LimitExceeded
+from app.core.logging import get_logger
+from app.domain.availability import Asap, Hold, Platform, Request, Window, asap, windows
+from app.infrastructure.database.models import ProjectRow
+from app.integrations.slurm.port import Slurm, SlurmError
+from app.repositories.sessions import SessionRepository
+from app.repositories.settings import SettingsRepository
+from app.services.sessions import PlatformUnavailable
+
+log = get_logger(__name__)
+
+SESSION_PARTITION = "ide"
+# Jobs that hold their cores now; a pending one holds nothing yet.
+HOLDING = {"RUNNING", "CONFIGURING", "COMPLETING", "SUSPENDED"}
+MAX_DAYS = 14
+
+
+@dataclass(frozen=True)
+class Availability:
+    asap: Asap
+    windows: list[Window]
+    slot_minutes: int
+
+
+class AvailabilityService:
+    def __init__(self, slurm: Slurm, sessions: SessionRepository, settings: SettingsRepository) -> None:
+        self.slurm = slurm
+        self.sessions = sessions
+        self.settings = settings
+
+    async def find(
+        self,
+        project: ProjectRow,
+        cpus: int,
+        hours: float,
+        start: datetime | None,
+        days: int,
+        now: datetime | None = None,
+    ) -> Availability:
+        now = now or datetime.now(UTC)
+        limits = await self.settings.all()
+        cpu_range, hour_range = limits["session.cpus"], limits["session.hours"]
+        if (
+            not cpu_range["min"] <= cpus <= cpu_range["max"]
+            or not hour_range["min"] <= hours <= hour_range["max"]
+            or not 1 <= days <= MAX_DAYS
+        ):
+            raise LimitExceeded(
+                cpus=[cpu_range["min"], cpu_range["max"]],
+                hours=[hour_range["min"], hour_range["max"]],
+                days=[1, MAX_DAYS],
+            )
+        lead = limits["schedule.lead_minutes"]
+        slot = timedelta(minutes=limits["schedule.slot_minutes"])
+        window_start = max(start or now, now)
+        window_end = window_start + timedelta(days=days)
+        duration = timedelta(hours=hours)
+        try:
+            node_cpus = await self.slurm.partition_cpus(SESSION_PARTITION)
+            reservations = await self.slurm.reservations()
+            jobs = await self.slurm.list_jobs()
+        except SlurmError as error:
+            log.warning("availability: slurm unavailable", extra={"error": str(error)})
+            raise PlatformUnavailable("Não foi possível consultar a agenda agora; tente de novo.") from None
+        holds = [Hold(r.start, r.end, r.cpus, "reservation") for r in reservations if r.end > now]
+        holds += [
+            Hold(now, job.end_time, job.cpus, "job")
+            for job in jobs
+            if job.state in HOLDING and job.cpus and job.end_time and job.end_time > now
+        ]
+        locks = await self.sessions.locked_periods(project.id, now, window_end + duration)
+        platform = Platform(
+            node_cpus=node_cpus,
+            reserve_slack_cpus=limits["schedule.reserve_slack"]["cpus"],
+            asap_slack_cpus=limits["schedule.asap_slack"]["cpus"],
+            slot=slot,
+            lead_min=timedelta(minutes=lead["min"]),
+            lead_max=timedelta(minutes=lead["max"]),
+        )
+        request = Request(cpus=cpus, duration=duration, window_start=window_start, window_end=window_end)
+        return Availability(
+            asap=asap(request, platform, holds, locks, now),
+            windows=windows(request, platform, holds, locks, now),
+            slot_minutes=limits["schedule.slot_minutes"],
+        )

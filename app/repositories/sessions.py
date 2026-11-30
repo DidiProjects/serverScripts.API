@@ -42,6 +42,19 @@ class SessionRepository:
         )
         return row.tuples().first()
 
+    async def locked_periods(
+        self, project_id: uuid.UUID, start: datetime, end: datetime
+    ) -> list[tuple[datetime, datetime]]:
+        """The periods the project's live sessions hold within [start, end) (the project's lock)."""
+        rows = await self.db.scalars(
+            select(SessionRow.period).where(
+                SessionRow.project_id == project_id,
+                SessionRow.state.in_([s.value for s in LIVE]),
+                text("sessions.period && tstzrange(:start, :end)").bindparams(start=start, end=end),
+            )
+        )
+        return [(period.lower, period.upper) for period in rows]
+
     async def create(self, values: dict[str, Any], start: datetime, end: datetime) -> SessionRow:
         """Inserts the session first in its transaction; a refused one rolls that transaction back,
         so callers must not have written anything before it."""
