@@ -61,9 +61,12 @@ Só membros (`404` para os outros). `lock` é `null` até as sessões (fase 3).
 
 ### `DELETE /v1/projects/{slug}`
 
-Encerra o projeto (qualquer membro). Corpo obrigatório `{ "confirm": "<slug>" }`. Recusa com
-`409 project_in_use` se houver sessão aberta, na fila ou agendada. Apaga os arquivos e destrói a
-chave no OpenBao. `202` com o projeto em `closing`; evento `project.closed` ao terminar.
+Encerra o projeto (qualquer membro). Corpo obrigatório `{ "confirm": "<slug>" }` (outro valor:
+`422`). Recusa com `409 project_in_use` se houver sessão aberta, na fila ou agendada. Destrói a
+chave no OpenBao e depois os arquivos (sem a chave, o que sobrar já é ilegível). `202` com
+`{ "slug", "state" }`: `closed` quando tudo terminou, `closing` quando um passo falhou e a tarefa
+`close_projects` do worker termina depois. No fim, evento `project.closed` e e-mail
+`project_closed` para os membros. Um projeto em `closing` some das rotas de membro.
 
 ### `GET /v1/projects/{slug}/files?path=dados`
 
@@ -323,7 +326,7 @@ arquivo.
 | `GET/PUT /admin/classes` | `alta`, `normal`, `fundo`: prioridade e `max_cpus` (GrpTRES de CPU da QoS no Slurm; `null` = sem limite). `PUT { "limits": { "fundo": 4 } }`; auditado |
 | `GET /admin/projects` | projetos ativos: nome, tipo, membros, espaço usado, cota, classe e data de volta, internet, último uso, expiração, armazenamento pronto |
 | `PUT /admin/projects/{slug}` | parcial: `quota_bytes` (vai primeiro ao `storage-gateway`; recusada lá, nada muda: `503`), `project_class` `alta` com `class_until` futuro (ou `normal`, que limpa a data), `expires_at` futuro (estender retenção), `internet_access` (plano, decisão 12.24; vale na próxima sessão); auditado |
-| `DELETE /admin/projects/{slug}` | encerra o projeto |
+| `DELETE /admin/projects/{slug}` | `{ "confirm": "<slug>" }`: encerra o projeto como em `DELETE /v1/projects/{slug}`, com motivo `admin` |
 | `PUT /admin/package-defaults/{runtime}` | `{ "packages": [...] }`: a lista padrão (`r`, `python`, `node`) de todo projeto sem lista própria; nomes validados como nas listas do projeto; auditada pela contagem (nomes como `data.table` parecem arquivo para a auditoria). A leitura é `GET /v1/package-defaults` |
 | `GET /admin/images` | as imagens dos IDEs que a plataforma roda (`IDE_IMAGES`, definido pelo Compose do INFRA com as mesmas tags) |
 | `GET /admin/clients`, `PUT /admin/clients/{id}` | serviços externos: classe, cotas, avisos |

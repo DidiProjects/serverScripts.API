@@ -9,7 +9,9 @@ from fastapi import APIRouter, Depends, Query
 from app.api.v1.dependencies import Admin, Db
 from app.api.v1.integrations import get_hub, get_mailer, get_slurm, get_storage_gateway
 from app.api.v1.internal.egress import egress_service
+from app.api.v1.routers.projects import Closer, CloseRequest, Closing, close
 from app.core.config import get_settings
+from app.core.errors import NotFound
 from app.domain.schemas.admin import (
     AdminExtend,
     AdminProject,
@@ -35,7 +37,7 @@ from app.repositories.people import PeopleRepository
 from app.repositories.projects import ProjectRepository
 from app.services.admin import AdminService
 from app.services.admin_projects import AdminProjects
-from app.services.audit import AuditService
+from app.services.audit import Actor, AuditService
 from app.services.egress import EgressService
 from app.services.sessions import build_session_service
 
@@ -174,3 +176,12 @@ async def audit(
 ) -> list[AuditRecord]:
     """Newest first. File targets are hashes with their size (the audit never stores names)."""
     return [AuditRecord(**row) for row in await service.audit_log(action, project, before, limit)]
+
+
+@router.delete("/projects/{slug}", status_code=202)
+async def close_project(slug: str, body: CloseRequest, admin: Admin, db: Db, service: Closer) -> Closing:
+    project = await ProjectRepository(db).active_by_slug(slug)
+    if project is None:
+        raise NotFound()
+    row = await PeopleRepository(db).by_username(admin.username)
+    return await close(service, project, body, Actor("admin", row.id if row else None), "admin")

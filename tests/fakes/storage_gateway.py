@@ -21,6 +21,7 @@ class FakeStorageGateway:
         # project -> {"key", "limit"}: folders made by create.
         self.created: dict[str, dict[str, Any]] = {}
         self.fail_next: str | None = None
+        self.destroyed: list[str] = []
 
     def add_project(self, slug: str, members: dict[str, int]) -> None:
         self.members[slug] = members
@@ -178,6 +179,15 @@ class FakeStorageGateway:
                 self.created[project]["limit"] = fields["quota_bytes"]
             used = sum(e.get("size") or 0 for e in self.files.get(project, {}).values())
             return {"ok": True, "used": used, "limit": self.created[project]["limit"]}
+        if op == "destroy":
+            if fields.get("confirm") != project:
+                raise GatewayRefused("invalid_request")
+            if project not in self.created:
+                raise GatewayRefused("not_found")
+            self.created.pop(project)
+            self.files.pop(project, None)
+            self.destroyed.append(project)
+            return {"ok": True}
         raise GatewayRefused("not_found")
 
     async def append(
