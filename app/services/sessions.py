@@ -696,7 +696,10 @@ class SessionService:
             mode=session.mode,
             state=state.value,
             end_reason=session.end_reason,
-            queue=Queue(expected_start=session.expected_start) if state is State.QUEUED else None,
+            # A booked session waits too: its expected_start is the booked start, which the portal shows.
+            queue=Queue(expected_start=session.expected_start)
+            if state in (State.QUEUED, State.SCHEDULED)
+            else None,
             preparation=self.preparation(session, project),
             starts_at=session.started_at,
             ends_at=session.ends_at,
