@@ -96,6 +96,7 @@ CREATE TABLE sessions (
                                                      'ready', 'ending', 'ended', 'cancelled')),
     period            TSTZRANGE NOT NULL,         -- reservado (marcado) ou previsto (asap)
     expected_start    TIMESTAMPTZ,                -- asap: start_time do Slurm
+    estimate_baseline TIMESTAMPTZ,   -- previsão do último e-mail de adiantamento (4.4)
     started_at        TIMESTAMPTZ,
     ends_at           TIMESTAMPTZ,
     ended_at          TIMESTAMPTZ,

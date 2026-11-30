@@ -7,7 +7,7 @@ until the worker reconciles in the background (3.4), reading a session refreshes
 """
 
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
 
 from sqlalchemy import text
@@ -31,6 +31,7 @@ from app.domain.schemas.sessions import ProjectRef, Queue, Session, SessionReque
 from app.domain.session_state import TERMINAL, EndReason, Event, InvalidTransition, State, next_state
 from app.infrastructure.database.models import PersonRow, ProjectRow, SessionRow
 from app.integrations.jupyterhub.port import Hub, HubError
+from app.integrations.mail.port import Mailer
 from app.integrations.prep_status import PrepStatus, PrepStatusFiles
 from app.integrations.slurm.port import JobSpec, Slurm, SlurmError
 from app.repositories.packages import PackageListRepository
@@ -39,6 +40,7 @@ from app.repositories.sessions import LockTaken, SessionRepository
 from app.repositories.settings import SettingsRepository
 from app.services.audit import Actor, AuditService
 from app.services.availability import AvailabilityService
+from app.services.notifications import Notifier
 
 log = get_logger(__name__)
 
@@ -58,6 +60,9 @@ _FINISHED = {
 SCHEDULE_LOCK = 0x5C4ED
 # How long before its start a scheduled session is prepared (plan: 30 min).
 PREP_LEAD = timedelta(minutes=30)
+# The people are in Brazil, without daylight saving since 2019: e-mails show their time. A fixed
+# offset, so the image needs no time zone database.
+SHOWN_ZONE = timezone(timedelta(hours=-3))
 _FAILED = {"FAILED", "NODE_FAIL", "BOOT_FAIL", "OUT_OF_MEMORY"}
 
 
@@ -75,7 +80,9 @@ class SessionService:
         packages: PackageListRepository,
         prep: PrepStatus,
         prep_logs_dir: str,
+        notifier: Notifier,
     ) -> None:
+        self.notifier = notifier
         self.packages = packages
         self.prep = prep
         self.prep_logs_dir = prep_logs_dir.rstrip("/")
@@ -350,8 +357,7 @@ class SessionService:
                 await self._apply(session, Event.JOB_GONE, EndReason(session.end_reason), now=now)
             return
         if job is not None and job.state == "PENDING" and job.start_time != session.expected_start:
-            await self.sessions.set(session.id, expected_start=job.start_time)
-            session.expected_start = job.start_time
+            await self._estimate_moved(session, project, owner, job.start_time)
         if state is State.QUEUED and job is not None and job.state == "RUNNING":
             started = job.start_time or now
             await self._apply(
@@ -364,6 +370,39 @@ class SessionService:
             state = State.STARTING
         if state is State.STARTING and status is not None and status.ready:
             await self._apply(session, Event.HUB_READY, now=now)
+
+    async def _estimate_moved(self, session, project, owner, estimate: datetime | None) -> None:
+        """Slurm's expected start of a queued session changed (roadmap 4.4): the members get an
+        event; the person an e-mail once it is at least estimate.notify_earlier_minutes earlier
+        than the estimate of the last e-mail (or the first one seen), so a slow drift sends one."""
+        previous = session.expected_start
+        baseline = session.estimate_baseline or previous or estimate
+        values = {"expected_start": estimate, "estimate_baseline": baseline}
+        if previous is not None and estimate is not None:
+            await self.notifier.event(
+                {"project": project.slug},
+                "session.estimate_changed",
+                {
+                    "session_id": str(session.id),
+                    "project": project.slug,
+                    "expected_start": estimate.isoformat(),
+                    "previous": previous.isoformat(),
+                    "earlier": estimate < previous,
+                },
+            )
+            minutes = (await self.settings.all())["estimate.notify_earlier_minutes"]
+            if baseline - estimate >= timedelta(minutes=minutes):
+                local = estimate.astimezone(SHOWN_ZONE).strftime("%d/%m às %H:%M")
+                sent = await self.notifier.email(
+                    owner.email,
+                    f"Sua sessão em {project.name} deve começar mais cedo",
+                    f"A previsão de início da sua sessão no projeto {project.name} adiantou para {local}.\n"
+                    "Você recebe outro aviso quando ela estiver pronta.",
+                )
+                if sent:
+                    values["estimate_baseline"] = estimate
+        await self.sessions.set(session.id, **values)
+        session.expected_start, session.estimate_baseline = estimate, values["estimate_baseline"]
 
     async def _follow_prep(self, session, project, owner, now: datetime) -> None:
         """Preparation ended (done, partial or failed): the session goes on either way (plan 5.3),
@@ -494,7 +533,10 @@ def _qos(project: ProjectRow, now: datetime) -> str:
     return "normal"
 
 
-def build_session_service(db, hub: Hub, slurm: Slurm, prep: PrepStatus | None = None) -> SessionService:
+def build_session_service(
+    db, hub: Hub, slurm: Slurm, prep: PrepStatus | None = None, mailer: Mailer | None = None
+) -> SessionService:
+    from app.api.v1.integrations import get_mailer
     from app.core.config import get_settings
 
     settings = get_settings()
@@ -510,6 +552,7 @@ def build_session_service(db, hub: Hub, slurm: Slurm, prep: PrepStatus | None = 
         PackageListRepository(db),
         prep if prep is not None else PrepStatusFiles(settings.PREP_LOGS_DIR),
         settings.PREP_LOGS_DIR,
+        Notifier(db, mailer if mailer is not None else get_mailer()),
     )
 
 
