@@ -44,6 +44,7 @@ CREATE TABLE projects (
     storage_ready_at TIMESTAMPTZ,                 -- chave e pasta cifrada feitas (7.1)
     last_used_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
     expires_at      TIMESTAMPTZ NOT NULL,         -- last_used_at + 30 dias (ou estendido)
+    retention_warned_at TIMESTAMPTZ,              -- aviso de retenção enviado para esta data (7.3)
     state           TEXT NOT NULL DEFAULT 'active' CHECK (state IN ('active', 'closing', 'closed')),
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
     closed_at       TIMESTAMPTZ,

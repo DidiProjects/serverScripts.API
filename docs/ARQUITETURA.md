@@ -229,7 +229,7 @@ ganchos aceleram; a reconciliação garante.
 | `close_projects` | 1 min | termina encerramentos de projeto que ficaram em `closing` (chave, depois arquivos) |
 | `sync_members` | 5 min | membros dos grupos `exec-proj-*` no authentik → `project_members` |
 | `ingest_egress` | contínuo | consome os registros da camada de saída; alerta de volume (seção 9) |
-| `retention` | diária, 03:00 | aviso de 7 dias; encerramento de projetos expirados (arquivos + chave no OpenBao) |
+| `retention` | 1 h | aviso `retention.warn_days` antes de `expires_at`, um por data (`retention_warned_at`); na data, encerra como um membro faria (chave, depois arquivos), com motivo `retention`, salvo se houver sessão aberta, na fila ou agendada. Uma sessão que começa ou termina empurra `expires_at` para `agora + retention.days` e limpa o aviso |
 | `usage_report` | 1 min | uso real das sessões encerradas (`slurmdbd`: tempo de CPU / tempo decorrido, pico de memória dos passos) gravado em `sessions` para o "pediu 16 GB, usou 2"; tenta por 24 h, até a contabilidade ter o job |
 | `class_expiry` | 1 h | projetos `alta` com data vencida voltam a `normal` |
 

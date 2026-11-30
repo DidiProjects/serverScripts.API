@@ -49,6 +49,7 @@ class ProjectRow(Base):
     storage_ready_at: Mapped[datetime | None]
     last_used_at: Mapped[datetime] = mapped_column(server_default="now()")
     expires_at: Mapped[datetime]
+    retention_warned_at: Mapped[datetime | None]
     state: Mapped[str] = mapped_column(server_default="active")
     created_at: Mapped[datetime] = mapped_column(server_default="now()")
     closed_at: Mapped[datetime | None]
