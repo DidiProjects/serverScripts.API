@@ -118,9 +118,9 @@ do projeto, e movidas ao destino no fim, depois de conferir o `sha256`. Evento `
 | `GET /v1/package-defaults` | lista padrão de cada IDE (definida pelo admin) |
 | `GET /v1/projects/{slug}/packages` | lista do projeto por runtime (`r`, `python`, `node`), ou o padrão se não houver |
 | `PUT /v1/projects/{slug}/packages/{runtime}` | substitui a lista do projeto (`{ "packages": ["data.table", "fable"] }`; versão fixa só em `python` (`six==1.17.0`) e `node` (`left-pad@1.3.0`)) |
-| `GET /v1/projects/{slug}/repos` | repositórios vinculados |
-| `POST /v1/projects/{slug}/repos` | vincula (`{ "url": "https://github.com/org/repo", "mode": "read_write" }`); o `git-gateway` confere o acesso |
-| `DELETE /v1/projects/{slug}/repos/{id}` | desvincula |
+| `GET /v1/projects/{slug}/repos` | repositórios vinculados: `id`, `url`, `mode`, quem vinculou, quando |
+| `POST /v1/projects/{slug}/repos` | vincula (`{ "url": "https://github.com/org/repo", "mode": "read" \| "read_write" }`, qualquer membro, só GitHub); o `git-gateway` confere o acesso antes de gravar: `422 repo_unreachable` quando o app da plataforma não alcança o repositório, `409 already_exists` se já vinculado |
+| `DELETE /v1/projects/{slug}/repos/{id}` | desvincula (o `git-gateway` apaga o espelho); `204` |
 
 ---
 
@@ -293,6 +293,7 @@ pertence a ele.
 | `slot_taken` | 409 | o período deixou de estar livre entre a consulta e a confirmação |
 | `cannot_extend` | 409 | mais tempo colide com reserva ou agendamento |
 | `reservation_conflict` | 409 | reserva de serviço colide |
+| `repo_unreachable` | 422 | o app da plataforma no GitHub não alcança o repositório |
 | `limit_exceeded` | 422 | núcleos ou duração fora dos limites |
 | `weekly_hours_exceeded` | 422 | passaria das horas agendadas na semana |
 | `too_many_sessions` | 422 | passaria do limite de sessões simultâneas |

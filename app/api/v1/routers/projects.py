@@ -1,20 +1,24 @@
+import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
 from app.api.v1.dependencies import CurrentPerson, Db, MemberProject
-from app.api.v1.integrations import get_key_store, get_mailer, get_storage_gateway
+from app.api.v1.integrations import get_git_gateway, get_key_store, get_mailer, get_storage_gateway
 from app.core.errors import InvalidRequest
-from app.domain.schemas.projects import Disk, Member, ProjectDetail
+from app.domain.schemas.projects import Disk, Member, ProjectDetail, Repo, RepoLink
+from app.integrations.git_gateway.port import GitGateway
 from app.integrations.mail.port import Mailer
 from app.integrations.openbao.client import KeyStore
 from app.integrations.storage_gateway.port import StorageGateway
 from app.repositories.people import PeopleRepository
 from app.repositories.projects import ProjectRepository
+from app.repositories.repos import RepoRepository
 from app.services.audit import Actor, AuditService
 from app.services.notifications import Notifier
 from app.services.project_close import ProjectClosing
+from app.services.repos import Repos
 
 router = APIRouter(prefix="/v1/projects", tags=["projects"])
 
@@ -71,3 +75,35 @@ async def close_project(
     """Any member (projects have no owner). Files and key are destroyed; 202 while that finishes."""
     row = await PeopleRepository(db).by_username(person.username)
     return await close(service, project, body, Actor("person", row.id if row else None), "member")
+
+
+def repos_service(db: Db, gateway: Annotated[GitGateway, Depends(get_git_gateway)]) -> Repos:
+    return Repos(RepoRepository(db), gateway, AuditService(db))
+
+
+RepoLinks = Annotated[Repos, Depends(repos_service)]
+
+
+async def _actor(db, person) -> Actor:
+    row = await PeopleRepository(db).by_username(person.username)
+    return Actor("person", row.id if row else None)
+
+
+@router.get("/{slug}/repos")
+async def repos(project: MemberProject, service: RepoLinks) -> list[Repo]:
+    return [Repo(**row) for row in await service.list(project)]
+
+
+@router.post("/{slug}/repos", status_code=201)
+async def link_repo(
+    body: RepoLink, project: MemberProject, person: CurrentPerson, db: Db, service: RepoLinks
+) -> Repo:
+    """Any member; the git-gateway checks the platform reaches it (422 repo_unreachable)."""
+    return Repo(**await service.link(project, await _actor(db, person), body.url, body.mode))
+
+
+@router.delete("/{slug}/repos/{repo_id}", status_code=204)
+async def unlink_repo(
+    repo_id: uuid.UUID, project: MemberProject, person: CurrentPerson, db: Db, service: RepoLinks
+) -> None:
+    await service.unlink(project, await _actor(db, person), repo_id)
