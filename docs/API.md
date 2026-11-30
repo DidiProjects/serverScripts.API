@@ -244,8 +244,12 @@ Com `state = ready`: `open_url` (link do JupyterHub para "Voltar ao IDE"), `ends
 | `GET /v1/llm/batches/{id}` | `state` (`queued`, `running`, `preempted`, `done`, `timed_out`, `cancelled`, `failed`), `items_done`, `ai_seconds_used` (somado entre as execuções), `preemptions`; só o próprio serviço (outro: `404`) |
 | `GET /v1/llm/batches/{id}/results` | `{ "items": [{ "id", "response" }] }`, as respostas que já existem (mesmo com o lote rodando) |
 
-Webhooks opcionais para serviços (`callback_url`): `batch.finished`, `reservation.started`,
-assinados com `X-Signature: sha256=<HMAC>`.
+Webhooks opcionais para serviços: `batch.finished` (para o `callback_url` do lote, ou o do serviço)
+e `reservation.started` (para o do serviço), só `https`. Corpo `{ "id", "event", "at", "data" }`,
+cabeçalhos `X-Event` e `X-Signature: sha256=<HMAC-SHA256 do corpo cru>` com o segredo do serviço,
+que o admin recebe uma vez ao cadastrá-lo (`callback_secret`) e o OpenBao guarda
+(`kv/clients/<id>`). Sem resposta 2xx, nova tentativa em 1, 2, 4… min (até 1 h), no máximo 8;
+sem seguir redirecionamento.
 
 ---
 

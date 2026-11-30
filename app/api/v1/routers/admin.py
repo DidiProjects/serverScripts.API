@@ -7,7 +7,7 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, Query
 
 from app.api.v1.dependencies import Admin, Db
-from app.api.v1.integrations import get_hub, get_mailer, get_slurm, get_storage_gateway
+from app.api.v1.integrations import get_client_secrets, get_hub, get_mailer, get_slurm, get_storage_gateway
 from app.api.v1.internal.egress import egress_service
 from app.api.v1.routers.projects import Closer, CloseRequest, Closing, close
 from app.core.config import get_settings
@@ -22,6 +22,7 @@ from app.domain.schemas.admin import (
     ClassLimit,
     ClientChange,
     ClientCreate,
+    ClientRegistered,
     ClientView,
     EgressRecord,
     IdeImage,
@@ -33,6 +34,7 @@ from app.domain.schemas.packages import PackageLists, PackageListUpdate, Runtime
 from app.domain.schemas.sessions import Session
 from app.integrations.jupyterhub.port import Hub
 from app.integrations.mail.port import Mailer
+from app.integrations.openbao.client import KeyStore
 from app.integrations.slurm.port import Slurm
 from app.integrations.storage_gateway.port import StorageGateway
 from app.repositories.clients import ClientRepository
@@ -192,8 +194,8 @@ async def close_project(slug: str, body: CloseRequest, admin: Admin, db: Db, ser
     return await close(service, project, body, Actor("admin", row.id if row else None), "admin")
 
 
-def admin_clients(db: Db) -> AdminClients:
-    return AdminClients(ClientRepository(db), PeopleRepository(db), AuditService(db))
+def admin_clients(db: Db, secrets: Annotated[KeyStore, Depends(get_client_secrets)]) -> AdminClients:
+    return AdminClients(ClientRepository(db), PeopleRepository(db), AuditService(db), secrets)
 
 
 Clients = Annotated[AdminClients, Depends(admin_clients)]
@@ -208,6 +210,8 @@ def _client(row) -> ClientView:
         client_class=row.client_class,
         weekly_hours=float(row.weekly_hours) if row.weekly_hours is not None else None,
         max_reservation_cpus=row.max_reservation_cpus,
+        llm_minutes_per_batch=row.llm_minutes_per_batch,
+        callback_url=row.callback_url,
         state=row.state,
     )
 
@@ -218,8 +222,9 @@ async def clients(admin: Admin, service: Clients) -> list[ClientView]:
 
 
 @router.post("/clients", status_code=201)
-async def register_client(body: ClientCreate, admin: Admin, service: Clients) -> ClientView:
-    return _client(await service.register(admin, body.model_dump()))
+async def register_client(body: ClientCreate, admin: Admin, service: Clients) -> ClientRegistered:
+    row, secret = await service.register(admin, body.model_dump())
+    return ClientRegistered(**_client(row).model_dump(), callback_secret=secret)
 
 
 @router.put("/clients/{client_id}")

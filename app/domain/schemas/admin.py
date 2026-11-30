@@ -149,7 +149,14 @@ class ClientView(BaseModel):
     client_class: str
     weekly_hours: float | None
     max_reservation_cpus: int | None
+    llm_minutes_per_batch: int | None
+    callback_url: str | None
     state: str
+
+
+class ClientRegistered(ClientView):
+    # Shown once: the service checks X-Signature of its webhooks with it.
+    callback_secret: str
 
 
 class ClientCreate(BaseModel):
@@ -159,6 +166,8 @@ class ClientCreate(BaseModel):
     client_class: Literal["normal", "fundo"] = "normal"
     weekly_hours: float | None = Field(default=None, gt=0, le=168)
     max_reservation_cpus: int | None = Field(default=None, gt=0, le=256)
+    llm_minutes_per_batch: int | None = Field(default=None, gt=0, le=10_080)
+    callback_url: str | None = Field(default=None, pattern=r"^https://[^\s]{4,500}$")
 
 
 class ClientChange(BaseModel):
@@ -166,4 +175,6 @@ class ClientChange(BaseModel):
     client_class: Literal["normal", "fundo"] | None = None
     weekly_hours: float | None = Field(default=None, gt=0, le=168)
     max_reservation_cpus: int | None = Field(default=None, gt=0, le=256)
+    llm_minutes_per_batch: int | None = Field(default=None, gt=0, le=10_080)
+    callback_url: str | None = Field(default=None, pattern=r"^https://[^\s]{4,500}$")
     state: Literal["active", "suspended"] | None = None

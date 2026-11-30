@@ -11,12 +11,14 @@ import asyncio
 import zlib
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.integrations import (
     get_batch_files,
+    get_client_secrets,
     get_git_gateway,
     get_hub,
     get_job_activity,
@@ -24,6 +26,7 @@ from app.api.v1.integrations import (
     get_mailer,
     get_slurm,
     get_storage_gateway,
+    get_webhook_sender,
 )
 from app.core.config import get_settings, read_secret
 from app.core.logging import configure, get_logger
@@ -37,6 +40,7 @@ from app.integrations.llm_files import BatchFiles
 from app.integrations.openbao.client import KeyStore
 from app.integrations.slurm.port import Slurm
 from app.integrations.storage_gateway.port import StorageGateway
+from app.integrations.webhook_sender import Sender
 from app.repositories.people import PeopleRepository
 from app.repositories.projects import ProjectRepository
 from app.repositories.repos import RepoRepository
@@ -57,6 +61,7 @@ from app.services.sessions import (
     usage_report,
 )
 from app.services.storage import ProjectStorage
+from app.services.webhooks import deliver, started_reservations
 
 log = get_logger(__name__)
 
@@ -165,6 +170,14 @@ def follow_batches_task(slurm: Slurm, files: BatchFiles) -> Task:
     return Task("follow_batches", 30, run)
 
 
+def webhooks_task(sender: Sender, secrets: KeyStore) -> Task:
+    async def run(db: AsyncSession) -> object:
+        await started_reservations(db, datetime.now(UTC))
+        return await deliver(db, sender, secrets)
+
+    return Task("webhooks", 30, run)
+
+
 def reconcile_jobs_task(hub: Hub, slurm: Slurm) -> Task:
     async def run(db: AsyncSession) -> object:
         return await reconcile(build_session_service(db, hub, slurm))
@@ -193,6 +206,7 @@ async def main() -> None:
         retention_task(get_key_store(), get_storage_gateway()),
         sync_repos_task(get_git_gateway()),
         follow_batches_task(get_slurm(), get_batch_files()),
+        webhooks_task(get_webhook_sender(), get_client_secrets()),
         start_scheduled_task(get_hub(), get_slurm()),
         end_warnings_task(get_hub(), get_slurm()),
         usage_report_task(get_hub(), get_slurm()),

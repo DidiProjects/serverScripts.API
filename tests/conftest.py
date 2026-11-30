@@ -16,8 +16,10 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from app.api.v1.dependencies import get_verifier
+from app.api.v1.dependencies import get_service_verifier, get_verifier
 from app.api.v1.integrations import (
+    get_batch_files,
+    get_client_secrets,
     get_hub,
     get_key_store,
     get_mailer,
@@ -25,11 +27,12 @@ from app.api.v1.integrations import (
     get_slurm,
     get_storage_gateway,
 )
-from app.core.auth import TokenVerifier
+from app.core.auth import ServiceVerifier, TokenVerifier
 from app.infrastructure.database.session import get_db
 from app.main import create_app
 from tests.fakes.jupyterhub import FakeHub
 from tests.fakes.keys import FakeKeyStore
+from tests.fakes.llm_files import FakeBatchFiles
 from tests.fakes.mail import FakeMailer
 from tests.fakes.prep_status import FakePrepStatus
 from tests.fakes.slurm import FakeSlurm
@@ -37,6 +40,8 @@ from tests.fakes.storage_gateway import FakeStorageGateway
 
 DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
 ISSUER = "https://auth.test/application/o/serverscripts/"
+SERVICES_ISSUER = "https://auth.test/application/o/serverscripts-services/"
+AUDIENCE_SERVICES = "serverscripts-services"
 AUDIENCE = "serverscripts"
 ADMIN_GROUP = "serverscripts:admin"
 KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -92,6 +97,7 @@ async def db_sessions(database) -> AsyncIterator[async_sessionmaker[AsyncSession
             "egress_events",
             "uploads",
             "project_repos",
+            "webhook_deliveries",
             "llm_batches",
             "reservations",
             "clients",
@@ -202,3 +208,20 @@ def mailer(app) -> FakeMailer:
     sent = FakeMailer()
     app.dependency_overrides[get_mailer] = lambda: sent
     return sent
+
+
+@pytest.fixture
+def services(app) -> FakeKeyStore:
+    """Service tokens checked against the test key; the services' callback secrets in memory."""
+    verifier = ServiceVerifier(SERVICES_ISSUER, AUDIENCE_SERVICES, key_for=lambda _token: KEY.public_key())
+    app.dependency_overrides[get_service_verifier] = lambda: verifier
+    secrets = FakeKeyStore()
+    app.dependency_overrides[get_client_secrets] = lambda: secrets
+    return secrets
+
+
+@pytest.fixture
+def files(app) -> FakeBatchFiles:
+    store = FakeBatchFiles()
+    app.dependency_overrides[get_batch_files] = lambda: store
+    return store
