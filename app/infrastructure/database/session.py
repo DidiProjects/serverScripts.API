@@ -21,3 +21,8 @@ def _sessions() -> async_sessionmaker[AsyncSession]:
 async def get_db() -> AsyncIterator[AsyncSession]:
     async with _sessions()() as session:
         yield session
+
+
+def get_session_factory() -> async_sessionmaker[AsyncSession]:
+    """For work that outlives the request's session (event streams): a session per step."""
+    return _sessions()

@@ -256,6 +256,12 @@ event: session.queued
 data: {"session_id":"4b0c…","project":"painel-vendas","position":2,"expected_start":"…"}
 ```
 
+Uma conexão nova começa do evento mais recente (não recebe o passado). Ao reconectar com o cabeçalho
+`Last-Event-ID`, recebe o que perdeu nos últimos 5 minutos, em ordem. A cada 25 s sem evento chega
+um comentário `: heartbeat`, para o Pangolin e o Caddy não fecharem a conexão. Cada evento tem um
+público (`{"project": slug}`, `{"person": username}` ou `{"admin": true}`) e só chega a quem
+pertence a ele.
+
 | Evento | Quem recebe | Dados |
 |---|---|---|
 | `session.preparing` | membros do projeto | `installed`, `total` |
