@@ -321,8 +321,8 @@ arquivo.
 | `POST /admin/jobs/{id}/class` | `{ "job_class": "alta" \| "normal" \| "fundo" }`: QoS do job no Slurm (operador); auditado |
 | `GET/PUT /admin/settings` | as chaves editáveis de `admin_settings` (limites, inatividade, antecedência, folga, retenção, alerta de saída, `llm.window`); `PUT` parcial, conferido inteiro (mínimo ≤ padrão ≤ máximo, aviso antes do fim, antecedência ≥ um bloco); erro em `fields` por chave, sem ecoar o valor; auditado. `server.paused` e memória por núcleo não se editam aqui |
 | `GET/PUT /admin/classes` | `alta`, `normal`, `fundo`: prioridade e `max_cpus` (GrpTRES de CPU da QoS no Slurm; `null` = sem limite). `PUT { "limits": { "fundo": 4 } }`; auditado |
-| `GET /admin/projects` | projetos: membros, espaço, cota, último uso, expiração, classe, internet |
-| `PUT /admin/projects/{slug}` | cota, classe `alta` com data de volta, estender retenção, `internet_access` (plano, decisão 12.24; auditado) |
+| `GET /admin/projects` | projetos ativos: nome, tipo, membros, espaço usado, cota, classe e data de volta, internet, último uso, expiração, armazenamento pronto |
+| `PUT /admin/projects/{slug}` | parcial: `quota_bytes` (vai primeiro ao `storage-gateway`; recusada lá, nada muda: `503`), `project_class` `alta` com `class_until` futuro (ou `normal`, que limpa a data), `expires_at` futuro (estender retenção), `internet_access` (plano, decisão 12.24; vale na próxima sessão); auditado |
 | `DELETE /admin/projects/{slug}` | encerra o projeto |
 | `GET/PUT /admin/package-defaults` | listas padrão por IDE |
 | `GET /admin/images` | versões das imagens dos IDEs |

@@ -78,3 +78,28 @@ class ClassesChange(BaseModel):
 
 class SettingsView(BaseModel):
     settings: dict[str, Any]
+
+
+class AdminProject(BaseModel):
+    slug: str
+    name: str
+    kind: str
+    members: int
+    used_bytes: int
+    quota_bytes: int
+    project_class: str
+    class_until: datetime | None
+    internet_access: bool
+    last_used_at: datetime
+    expires_at: datetime
+    storage_ready: bool
+
+
+class ProjectChange(BaseModel):
+    """Only what is given changes. `alta` needs the date it goes back to normal."""
+
+    quota_bytes: int | None = Field(default=None, ge=1024**3, le=10 * 1024**4)
+    project_class: Literal["alta", "normal"] | None = None
+    class_until: datetime | None = None
+    expires_at: datetime | None = None
+    internet_access: bool | None = None
