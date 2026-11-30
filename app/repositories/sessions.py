@@ -117,6 +117,34 @@ class SessionRepository:
         )
         return list(rows.tuples().all())
 
+    async def scheduled_due(self, until: datetime) -> list[tuple[SessionRow, ProjectRow, PersonRow]]:
+        """Scheduled sessions whose start is at or before `until`: the ones to start preparing."""
+        rows = await self.db.execute(
+            select(SessionRow, ProjectRow, PersonRow)
+            .join(ProjectRow, ProjectRow.id == SessionRow.project_id)
+            .join(PersonRow, PersonRow.id == SessionRow.person_id)
+            .where(
+                SessionRow.state == "scheduled",
+                text("lower(sessions.period) <= :until").bindparams(until=until),
+            )
+            .order_by(text("lower(sessions.period)"))
+        )
+        return list(rows.tuples().all())
+
+    async def scheduled_hours(self, person_id: uuid.UUID, start: datetime, end: datetime) -> float:
+        """Hours of the person's scheduled sessions starting in [start, end), cancelled ones aside."""
+        total = await self.db.scalar(
+            select(func.coalesce(func.sum(SessionRow.hours), 0)).where(
+                SessionRow.person_id == person_id,
+                SessionRow.mode == "scheduled",
+                SessionRow.state != "cancelled",
+                text("lower(sessions.period) >= :start AND lower(sessions.period) < :end").bindparams(
+                    start=start, end=end
+                ),
+            )
+        )
+        return float(total)
+
     async def running_by_other(self, project_id: uuid.UUID, username: str) -> PersonRow | None:
         """The person of a session running in the project (its job started) who is not `username`."""
         return await self.db.scalar(

@@ -172,6 +172,10 @@ cabe na janela consultada. Limites: `session.cpus`, `session.hours`, `days` de 1
   sem nada gravado; outra sessão do projeto no período: `409 project_locked`. `POST
   /v1/sessions/{id}/end` numa sessão marcada cancela: apaga a reserva primeiro (`503` se o Slurm
   não responde, e a sessão continua marcada).
+  Horas marcadas por pessoa na semana (segunda a domingo, UTC) além de
+  `schedule.weekly_hours_per_person`: `422 weekly_hours_exceeded` com `limit` e `booked`. Trinta minutos
+  antes do início, a tarefa `start_scheduled` do worker submete a preparação (se há pacotes) ou já o
+  job do IDE, com `reservation` nos `user_options` do hub: o job espera a reserva na fila e começa na hora.
 - `packages`: opcional, por runtime; o que não vier usa a lista do projeto (ou a padrão). Com algum pacote,
   a sessão começa em `preparing`: o job de preparação roda antes, e o IDE só sobe depois dele. Falha em
   pacote não impede a sessão: ela segue com `preparation.failed` (`[{runtime, package, reason}]`).
