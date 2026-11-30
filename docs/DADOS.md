@@ -263,6 +263,7 @@ CREATE TABLE events_outbox (
 | `idle.cpu_threshold` | 0.05 |
 | `prep.limits` | `{ "cpus": 2, "minutes": 30 }` |
 | `estimate.notify_earlier_minutes` | 30 |
+| `server.paused` | `false` (6.1: pausa do admin) |
 | `project.default_quota_bytes` | 20 GB |
 | `retention.days`, `retention.warn_days` | 30, 7 |
 | `egress.alert_bytes_per_day` | 50 MB |

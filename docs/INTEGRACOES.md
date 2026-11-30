@@ -28,7 +28,8 @@ Padrão para todos:
 | `delete_reservation(name)` | `DELETE /slurm/v0.0.45/reservation/{name}` (operador); reserva inexistente não é erro |
 | `reservations()` | `GET /slurm/v0.0.45/reservations/` (operador): nome, início, fim, `core_count` |
 | `partition_cpus(partition)` | `GET /slurm/v0.0.45/nodes/` (operador): soma dos `cpus` dos nós da partição |
-| `set_node_state(drain / resume)` | `POST /slurm/v0.0.45/node/{name}` |
+| `set_nodes_state(partition, DRAIN / RESUME, reason)` | `POST /slurm/v0.0.45/node/{name}` (operador) com `{"state": [...], "reason": ...}`, para cada nó da partição |
+| `set_qos(id, qos)` | `POST /slurm/v0.0.45/job/{id}` (operador) com `{"qos": ...}` |
 | `job_usage(id)` | `GET /slurmdb/v0.0.45/job/{id}` (operador): `time.total` / `time.elapsed` = núcleos em média; maior `steps[].tres.consumed.max` do tipo `mem` (bytes) = pico de memória; sem `elapsed` ou sem passos, ainda não contabilizado |
 | `set_comment(id, comment)` | `POST /slurm/v0.0.45/job/{id}` (operador) com `{"comment": …}`: `exec-idle:<epoch>` no aviso de inatividade, `""` quando a contagem zera (o teste da fila do INFRA faz a mesma chamada) |
 | `qos_get / qos_set` | `GET/POST /slurmdb/v0.0.45/qos/` |

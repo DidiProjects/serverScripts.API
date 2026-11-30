@@ -30,6 +30,7 @@ class JobInfo:
     comment: str | None = None
     exit_code: str | None = None  # "<code>:<signal>"
     cpus: int | None = None
+    qos: str | None = None
 
 
 @dataclass(frozen=True)
@@ -98,4 +99,13 @@ class Slurm(Protocol):
 
     async def job_usage(self, job_id: int) -> JobUsage | None:
         """From slurmdbd, as the operator; None until accounting has the ended job and its steps."""
+        ...
+
+    async def set_nodes_state(self, partition: str, state: str, reason: str) -> None:
+        """DRAIN or RESUME the nodes of `partition`, as the operator: drained, running jobs go on
+        and nothing new starts."""
+        ...
+
+    async def set_qos(self, job_id: int, qos: str) -> None:
+        """The job's class (QoS), as the operator."""
         ...

@@ -22,6 +22,7 @@ from app.core.errors import (
     NotFound,
     PlatformUnavailable,
     ProjectLocked,
+    ServerPaused,
     SlotTaken,
     TooManySessions,
     WeeklyHoursExceeded,
@@ -111,6 +112,8 @@ class SessionService:
     ):
         now = now or datetime.now(UTC)
         limits = await self.settings.all()
+        if limits.get("server.paused"):
+            raise ServerPaused("O servidor está pausado pelo administrador; tente mais tarde.")
         cpus, hours = limits["session.cpus"], limits["session.hours"]
         if (
             not cpus["min"] <= request.cpus <= cpus["max"]
@@ -474,9 +477,12 @@ class SessionService:
         project: ProjectRow,
         owner: PersonRow,
         now: datetime | None = None,
+        actor: Actor | None = None,
     ) -> None:
+        """By its owner, or by the admin when `actor` is the admin (end reason admin)."""
         now = now or datetime.now(UTC)
-        if owner.username != person.username:
+        by_admin = actor is not None and actor.kind == "admin"
+        if owner.username != person.username and not by_admin:
             raise Forbidden("Só quem abriu a sessão a encerra.")
         state = State(session.state)
         if state in TERMINAL:
@@ -501,9 +507,9 @@ class SessionService:
         if state in (State.QUEUED, State.PREPARING, State.SCHEDULED):
             await self._apply(session, Event.CANCEL, now=now)
         else:
-            await self._apply(session, Event.END, EndReason.USER, now=now)
+            await self._apply(session, Event.END, EndReason.ADMIN if by_admin else EndReason.USER, now=now)
         await self.audit.record(
-            Actor("person", owner.id),
+            actor or Actor("person", owner.id),
             "session.end_requested",
             project_id=project.id,
             target_kind="session",
@@ -519,11 +525,14 @@ class SessionService:
         project: ProjectRow,
         owner: PersonRow,
         hours: float,
+        actor: Actor | None = None,
     ) -> None:
         """More time for an open session (roadmap 5.1): refused when another session of the project
-        or a reservation needs the time or the cores, or past the admin's hours. Under the
-        scheduling lock, so a booking cannot take the same period meanwhile."""
-        if owner.username != person.username:
+        or a reservation needs the time or the cores, or past the admin's hours (the admin, as
+        `actor`, is not held to them). Under the scheduling lock, so a booking cannot take the
+        same period meanwhile."""
+        by_admin = actor is not None and actor.kind == "admin"
+        if owner.username != person.username and not by_admin:
             raise Forbidden("Só quem abriu a sessão pede mais tempo.")
         limits = await self.settings.all()
         step, allowed = limits["session.extend_step_hours"], limits["session.hours"]
@@ -535,7 +544,7 @@ class SessionService:
             # The job runs inside its booking's reservation, which Slurm ends at the booked time.
             raise CannotExtend("Uma sessão marcada termina no horário marcado.", reason="scheduled")
         total = float(session.hours) + hours
-        if total > allowed["max"]:
+        if total > allowed["max"] and not by_admin:
             raise LimitExceeded(hours=[allowed["min"], allowed["max"]])
 
         db = self.sessions.db
@@ -563,7 +572,7 @@ class SessionService:
             log.error("time limit not raised", extra={"error_type": type(error).__name__})
             raise PlatformUnavailable("Não foi possível estender agora; tente de novo.") from None
         await self.audit.record(
-            Actor("person", owner.id),
+            actor or Actor("person", owner.id),
             "session.extended",
             project_id=project.id,
             target_kind="session",
