@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, Query
 
 from app.api.v1.dependencies import CurrentPerson, Db, require_member
-from app.api.v1.integrations import get_hub, get_prep_status, get_slurm
+from app.api.v1.integrations import get_hub, get_mailer, get_prep_status, get_slurm
 from app.domain.schemas.sessions import (
     AsapEstimate,
     Availability,
@@ -15,6 +15,7 @@ from app.domain.schemas.sessions import (
     SessionRequest,
 )
 from app.integrations.jupyterhub.port import Hub
+from app.integrations.mail.port import Mailer
 from app.integrations.prep_status import PrepStatus
 from app.integrations.slurm.port import Slurm
 from app.repositories.sessions import SessionRepository
@@ -30,8 +31,9 @@ def service(
     hub: Annotated[Hub, Depends(get_hub)],
     slurm: Annotated[Slurm, Depends(get_slurm)],
     prep: Annotated[PrepStatus, Depends(get_prep_status)],
+    mailer: Annotated[Mailer, Depends(get_mailer)],
 ) -> SessionService:
-    return build_session_service(db, hub, slurm, prep)
+    return build_session_service(db, hub, slurm, prep, mailer)
 
 
 Sessions = Annotated[SessionService, Depends(service)]

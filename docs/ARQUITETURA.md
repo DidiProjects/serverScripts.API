@@ -223,7 +223,7 @@ ganchos aceleram; a reconciliação garante.
 |---|---|---|
 | `reconcile_jobs` | 10 s | compara jobs do Slurm com `sessions`, `prep_jobs` e `llm_batches`; aplica transições perdidas |
 | `start_preparations` | 1 min | sessões `scheduled` que começam em ≤ 30 min: submete a preparação |
-| `watch_estimates` | 1 min | atualiza `expected_start` das sessões `queued`; adiantou ≥ 30 min → e-mail e evento |
+| `watch_estimates` | (no `reconcile_jobs`, 10 s) | atualiza `expected_start` das sessões `queued` e publica `session.estimate_changed`; adiantou ≥ `estimate.notify_earlier_minutes` desde o último e-mail (`estimate_baseline`) → e-mail |
 | `idle_check` | 1 min | inatividade: sem navegador (`last_activity` do hub) **e** CPU parada (seção 8.3); aviso aos 20 min, encerra aos 30 |
 | `end_warnings` | 1 min | avisos de 30 e 5 min antes do fim (e-mail e evento; no IDE, o próprio job avisa) |
 | `sync_members` | 5 min | membros dos grupos `exec-proj-*` no authentik → `project_members` |

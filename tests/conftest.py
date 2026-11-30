@@ -17,12 +17,20 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.api.v1.dependencies import get_verifier
-from app.api.v1.integrations import get_hub, get_key_store, get_prep_status, get_slurm, get_storage_gateway
+from app.api.v1.integrations import (
+    get_hub,
+    get_key_store,
+    get_mailer,
+    get_prep_status,
+    get_slurm,
+    get_storage_gateway,
+)
 from app.core.auth import TokenVerifier
 from app.infrastructure.database.session import get_db
 from app.main import create_app
 from tests.fakes.jupyterhub import FakeHub
 from tests.fakes.keys import FakeKeyStore
+from tests.fakes.mail import FakeMailer
 from tests.fakes.prep_status import FakePrepStatus
 from tests.fakes.slurm import FakeSlurm
 from tests.fakes.storage_gateway import FakeStorageGateway
@@ -78,6 +86,7 @@ async def db_sessions(database) -> AsyncIterator[async_sessionmaker[AsyncSession
         # DELETE, not TRUNCATE ... CASCADE: that would empty admin_settings too (updated_by).
         for table in (
             "audit_events",
+            "events_outbox",
             "uploads",
             "sessions",
             "package_lists",
@@ -179,3 +188,10 @@ async def project(db_sessions):
             )
         )
         await db.commit()
+
+
+@pytest.fixture
+def mailer(app) -> FakeMailer:
+    sent = FakeMailer()
+    app.dependency_overrides[get_mailer] = lambda: sent
+    return sent
