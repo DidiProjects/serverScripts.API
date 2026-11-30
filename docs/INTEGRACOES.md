@@ -22,10 +22,10 @@ Padrão para todos:
 | `list_jobs(since)` | `GET /slurm/v0.0.45/jobs/?update_time=` (operador) |
 | `update_job(id, time_limit / qos / hold)` | `POST /slurm/v0.0.45/job/{id}` |
 | `cancel(id, as_user)` | `DELETE /slurm/v0.0.45/job/{id}` |
-| `create_reservation(name, users / accounts, start, end, tres)` | `POST /slurm/v0.0.45/reservation` |
-| `delete_reservation(name)` | `DELETE /slurm/v0.0.45/reservation/{name}` |
-| `list_reservations()` | `GET /slurm/v0.0.45/reservations/` |
-| `node_capacity()` | `GET /slurm/v0.0.45/nodes/` |
+| `create_reservation(name, user, start, minutes, cpus, partition)` | `POST /slurm/v0.0.45/reservation` (operador) com `name`, `users`, `node_list` (os nós da partição), `core_count`, `start_time`, `duration` em minutos: o corpo do passo 6 do teste da fila do INFRA |
+| `delete_reservation(name)` | `DELETE /slurm/v0.0.45/reservation/{name}` (operador); reserva inexistente não é erro |
+| `reservations()` | `GET /slurm/v0.0.45/reservations/` (operador): nome, início, fim, `core_count` |
+| `partition_cpus(partition)` | `GET /slurm/v0.0.45/nodes/` (operador): soma dos `cpus` dos nós da partição |
 | `set_node_state(drain / resume)` | `POST /slurm/v0.0.45/node/{name}` |
 | `job_usage(id)` | `GET /slurmdb/v0.0.45/job/{id}` |
 | `cpu_sample(id)` | CLI `sstat --json -j <id>` com `SLURM_JWT` (não há equivalente na REST) |

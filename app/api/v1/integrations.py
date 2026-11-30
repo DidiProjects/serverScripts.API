@@ -4,8 +4,11 @@
 from functools import lru_cache
 
 from app.core.config import get_settings, read_secret
+from app.infrastructure.events import EventBroker
 from app.integrations.jupyterhub.client import HubClient
 from app.integrations.jupyterhub.port import Hub
+from app.integrations.mail.client import LogMailer, SmtpMailer
+from app.integrations.mail.port import Mailer
 from app.integrations.openbao.client import KeyStore, OpenBaoKeyStore
 from app.integrations.prep_status import PrepStatus, PrepStatusFiles
 from app.integrations.slurm.client import SlurmClient
@@ -43,3 +46,19 @@ def get_key_store() -> KeyStore:
     return OpenBaoKeyStore(
         settings.OPENBAO_ADDR, settings.OPENBAO_ROLE_ID, read_secret(settings.OPENBAO_SECRET_ID_FILE)
     )
+
+
+@lru_cache
+def get_mailer() -> Mailer:
+    settings = get_settings()
+    if not settings.SMTP_HOST:
+        return LogMailer()
+    password = read_secret(settings.SMTP_PASSWORD_FILE) if settings.SMTP_PASSWORD_FILE else ""
+    return SmtpMailer(
+        settings.SMTP_HOST, settings.SMTP_PORT, settings.SMTP_USER, password, settings.MAIL_FROM
+    )
+
+
+@lru_cache
+def get_event_broker() -> EventBroker:
+    return EventBroker(get_settings().DATABASE_URL)

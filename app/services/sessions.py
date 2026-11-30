@@ -7,25 +7,31 @@ until the worker reconciles in the background (3.4), reading a session refreshes
 """
 
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
 
+from sqlalchemy import text
+
 from app.core.errors import (
-    AppError,
     Forbidden,
     InvalidRequest,
     LimitExceeded,
     NotFound,
+    PlatformUnavailable,
     ProjectLocked,
+    SlotTaken,
     TooManySessions,
+    WeeklyHoursExceeded,
 )
 from app.core.logging import get_logger
 from app.core.principal import Person
+from app.domain.availability import align_up
 from app.domain.packages import invalid_names, normalized
 from app.domain.schemas.sessions import ProjectRef, Queue, Session, SessionRequest
 from app.domain.session_state import TERMINAL, EndReason, Event, InvalidTransition, State, next_state
 from app.infrastructure.database.models import PersonRow, ProjectRow, SessionRow
 from app.integrations.jupyterhub.port import Hub, HubError
+from app.integrations.mail.port import Mailer
 from app.integrations.prep_status import PrepStatus, PrepStatusFiles
 from app.integrations.slurm.port import JobSpec, Slurm, SlurmError
 from app.repositories.packages import PackageListRepository
@@ -33,6 +39,8 @@ from app.repositories.people import PeopleRepository
 from app.repositories.sessions import LockTaken, SessionRepository
 from app.repositories.settings import SettingsRepository
 from app.services.audit import Actor, AuditService
+from app.services.availability import AvailabilityService
+from app.services.notifications import Notifier
 
 log = get_logger(__name__)
 
@@ -48,11 +56,14 @@ _FINISHED = {
     "NODE_FAIL",
     "BOOT_FAIL",
 }
+# pg_advisory_xact_lock key shared by every scheduling transaction (ARQUITETURA 8.1).
+SCHEDULE_LOCK = 0x5C4ED
+# How long before its start a scheduled session is prepared (plan: 30 min).
+PREP_LEAD = timedelta(minutes=30)
+# The people are in Brazil, without daylight saving since 2019: e-mails show their time. A fixed
+# offset, so the image needs no time zone database.
+SHOWN_ZONE = timezone(timedelta(hours=-3))
 _FAILED = {"FAILED", "NODE_FAIL", "BOOT_FAIL", "OUT_OF_MEMORY"}
-
-
-class PlatformUnavailable(AppError):
-    code, status, title = "platform_unavailable", 503, "Plataforma indisponível"
 
 
 class SessionService:
@@ -69,7 +80,9 @@ class SessionService:
         packages: PackageListRepository,
         prep: PrepStatus,
         prep_logs_dir: str,
+        notifier: Notifier,
     ) -> None:
+        self.notifier = notifier
         self.packages = packages
         self.prep = prep
         self.prep_logs_dir = prep_logs_dir.rstrip("/")
@@ -88,8 +101,6 @@ class SessionService:
         self, person: Person, project: ProjectRow, request: SessionRequest, now: datetime | None = None
     ):
         now = now or datetime.now(UTC)
-        if request.mode != "asap":
-            raise InvalidRequest("Sessões com horário marcado chegam numa próxima versão.")
         limits = await self.settings.all()
         cpus, hours = limits["session.cpus"], limits["session.hours"]
         if (
@@ -104,6 +115,8 @@ class SessionService:
             raise TooManySessions(limit=limits["session.max_concurrent_per_person"])
 
         lists = await self._lists(project, request)
+        if request.mode == "scheduled":
+            return await self._schedule(row, project, request, lists, limits, now)
         preparing = any(lists.values())
         end = now + timedelta(hours=request.hours)
         values = {
@@ -145,6 +158,112 @@ class SessionService:
         else:
             await self._start_ide(session, project, person.username, now)
         return session
+
+    async def _schedule(
+        self, row: PersonRow, project: ProjectRow, request: SessionRequest, lists, limits, now: datetime
+    ) -> SessionRow:
+        """A guaranteed time (ARQUITETURA 8.1): under the global scheduling lock, the period is
+        checked again, the session inserted (the project's lock decides) and the cores reserved in
+        Slurm for the person alone; if Slurm refuses, nothing stays."""
+        if request.start is None or request.start.tzinfo is None:
+            raise InvalidRequest("Informe o início, com fuso horário.")
+        start = request.start.astimezone(UTC)
+        slot = timedelta(minutes=limits["schedule.slot_minutes"])
+        lead = limits["schedule.lead_minutes"]
+        if (
+            align_up(start, slot) != start
+            or start < now + timedelta(minutes=lead["min"])
+            or start > now + timedelta(minutes=lead["max"])
+        ):
+            raise InvalidRequest(
+                "O início precisa cair num bloco de 30 min, com a antecedência permitida.",
+                slot_minutes=limits["schedule.slot_minutes"],
+                lead_minutes=[lead["min"], lead["max"]],
+            )
+        end = start + timedelta(hours=request.hours)
+        db = self.sessions.db
+        await db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": SCHEDULE_LOCK})
+        week = (start - timedelta(days=start.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
+        weekly = limits["schedule.weekly_hours_per_person"]
+        booked = await self.sessions.scheduled_hours(row.id, week, week + timedelta(days=7))
+        if booked + request.hours > weekly:
+            raise WeeklyHoursExceeded(limit=weekly, booked=booked)
+        holder = await self.sessions.holder(project.id, start, end)
+        if holder:
+            held, by = holder
+            raise ProjectLocked(
+                "Outra sessão está aberta ou marcada neste projeto nesse período.",
+                locked_by=by.display_name or by.username,
+                until=held.period.upper.isoformat(),
+            )
+        free = AvailabilityService(self.slurm, self.sessions, self.settings)
+        if not await free.can_start(project, request.cpus, request.hours, start, now):
+            raise SlotTaken("Esse período não está mais livre. Escolha outro.")
+        project_id, slug, internet = project.id, project.slug, project.internet_access
+        values = {
+            "project_id": project_id,
+            "person_id": row.id,
+            "ide": request.ide,
+            "cpus": request.cpus,
+            "memory_mb": request.cpus * self.memory_mb_per_cpu,
+            "hours": Decimal(str(request.hours)),
+            "mode": "scheduled",
+            "internet": internet,
+            "state": State.SCHEDULED.value,
+            "expected_start": start,
+            "hub_server": slug,
+            "packages": lists,
+        }
+        try:
+            session = await self.sessions.create(values, start, end)
+        except LockTaken:
+            raise ProjectLocked("Outra sessão está aberta ou marcada neste projeto nesse período.") from None
+        name = f"sess-{session.id.hex[:16]}"
+        try:
+            await self.slurm.create_reservation(
+                name,
+                row.username,
+                start,
+                int(request.hours * 60),
+                request.cpus,
+                "ide-net" if internet else "ide",
+            )
+        except SlurmError as error:
+            await db.rollback()
+            log.warning("reservation refused", extra={"error": str(error)})
+            raise SlotTaken("Esse período não está mais livre. Escolha outro.") from None
+        await self.sessions.set(session.id, slurm_reservation=name)
+        await self.audit.record(
+            Actor("person", row.id),
+            "session.scheduled",
+            project_id=project_id,
+            target_kind="session",
+            target_ref=str(session.id),
+            details={
+                "ide": request.ide,
+                "cpus": request.cpus,
+                "hours": request.hours,
+                "start": start.isoformat(),
+            },
+        )
+        await db.commit()
+        return session
+
+    async def start_due(
+        self, session: SessionRow, project: ProjectRow, owner: PersonRow, now: datetime
+    ) -> None:
+        lists = session.packages or {}
+        await self._apply(
+            session, Event.PREP_DUE, now=now, prep_state="running" if any(lists.values()) else None
+        )
+        await self.sessions.db.commit()
+        if any(lists.values()):
+            limits = await self.settings.all()
+            await self._submit_prep(session, project, owner.username, lists, limits["prep.limits"], now)
+            return
+        await self._apply(session, Event.PREP_DONE, now=now)
+        await self.sessions.db.commit()
+        await self._start_ide(session, project, owner.username, now)
 
     async def _lists(self, project: ProjectRow, request: SessionRequest) -> dict[str, list[str]]:
         """The lists to prepare: the request's runtimes where it gives them, the project's (or the
@@ -194,6 +313,9 @@ class SessionService:
             "account": f"proj-{project.slug}",
             "internet": bool(session.internet),
         }
+        if session.slurm_reservation:
+            # The job waits in the queue for its reservation, so it can be submitted early.
+            options["reservation"] = session.slurm_reservation
         try:
             await self.hub.start(username, project.slug, options)
         except HubError as error:
@@ -235,8 +357,7 @@ class SessionService:
                 await self._apply(session, Event.JOB_GONE, EndReason(session.end_reason), now=now)
             return
         if job is not None and job.state == "PENDING" and job.start_time != session.expected_start:
-            await self.sessions.set(session.id, expected_start=job.start_time)
-            session.expected_start = job.start_time
+            await self._estimate_moved(session, project, owner, job.start_time)
         if state is State.QUEUED and job is not None and job.state == "RUNNING":
             started = job.start_time or now
             await self._apply(
@@ -249,6 +370,39 @@ class SessionService:
             state = State.STARTING
         if state is State.STARTING and status is not None and status.ready:
             await self._apply(session, Event.HUB_READY, now=now)
+
+    async def _estimate_moved(self, session, project, owner, estimate: datetime | None) -> None:
+        """Slurm's expected start of a queued session changed (roadmap 4.4): the members get an
+        event; the person an e-mail once it is at least estimate.notify_earlier_minutes earlier
+        than the estimate of the last e-mail (or the first one seen), so a slow drift sends one."""
+        previous = session.expected_start
+        baseline = session.estimate_baseline or previous or estimate
+        values = {"expected_start": estimate, "estimate_baseline": baseline}
+        if previous is not None and estimate is not None:
+            await self.notifier.event(
+                {"project": project.slug},
+                "session.estimate_changed",
+                {
+                    "session_id": str(session.id),
+                    "project": project.slug,
+                    "expected_start": estimate.isoformat(),
+                    "previous": previous.isoformat(),
+                    "earlier": estimate < previous,
+                },
+            )
+            minutes = (await self.settings.all())["estimate.notify_earlier_minutes"]
+            if baseline - estimate >= timedelta(minutes=minutes):
+                local = estimate.astimezone(SHOWN_ZONE).strftime("%d/%m às %H:%M")
+                sent = await self.notifier.email(
+                    owner.email,
+                    f"Sua sessão em {project.name} deve começar mais cedo",
+                    f"A previsão de início da sua sessão no projeto {project.name} adiantou para {local}.\n"
+                    "Você recebe outro aviso quando ela estiver pronta.",
+                )
+                if sent:
+                    values["estimate_baseline"] = estimate
+        await self.sessions.set(session.id, **values)
+        session.expected_start, session.estimate_baseline = estimate, values["estimate_baseline"]
 
     async def _follow_prep(self, session, project, owner, now: datetime) -> None:
         """Preparation ended (done, partial or failed): the session goes on either way (plan 5.3),
@@ -293,6 +447,13 @@ class SessionService:
         state = State(session.state)
         if state in TERMINAL:
             return
+        if state is State.SCHEDULED and session.slurm_reservation:
+            # The reservation goes first: a cancelled session must not keep holding cores.
+            try:
+                await self.slurm.delete_reservation(session.slurm_reservation)
+            except SlurmError as error:
+                log.error("reservation not deleted", extra={"error_type": type(error).__name__})
+                raise PlatformUnavailable("Não foi possível cancelar agora; tente de novo.") from None
         try:
             await self.hub.stop(owner.username, project.slug)
         except HubError as error:
@@ -372,7 +533,10 @@ def _qos(project: ProjectRow, now: datetime) -> str:
     return "normal"
 
 
-def build_session_service(db, hub: Hub, slurm: Slurm, prep: PrepStatus | None = None) -> SessionService:
+def build_session_service(
+    db, hub: Hub, slurm: Slurm, prep: PrepStatus | None = None, mailer: Mailer | None = None
+) -> SessionService:
+    from app.api.v1.integrations import get_mailer
     from app.core.config import get_settings
 
     settings = get_settings()
@@ -388,7 +552,26 @@ def build_session_service(db, hub: Hub, slurm: Slurm, prep: PrepStatus | None = 
         PackageListRepository(db),
         prep if prep is not None else PrepStatusFiles(settings.PREP_LOGS_DIR),
         settings.PREP_LOGS_DIR,
+        Notifier(db, mailer if mailer is not None else get_mailer()),
     )
+
+
+async def start_scheduled(service: SessionService, now: datetime | None = None) -> int:
+    """Scheduled sessions within PREP_LEAD of their start (roadmap 4.3): the preparation is
+    submitted, or, with nothing to prepare, the IDE's job, which waits for its reservation. One
+    that fails is logged and stays for the next round only if it did not move."""
+    now = now or datetime.now(UTC)
+    started = 0
+    for session, project, owner in await service.sessions.scheduled_due(now + PREP_LEAD):
+        try:
+            await service.start_due(session, project, owner, now)
+            started += 1
+        except Exception as error:
+            log.error(
+                "scheduled session not started",
+                extra={"session": str(session.id), "error_type": type(error).__name__},
+            )
+    return started
 
 
 async def reconcile(service: SessionService) -> int:

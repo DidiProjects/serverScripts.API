@@ -12,7 +12,7 @@ from typing import Any
 import httpx
 
 from app.integrations.slurm.jwt import slurm_token
-from app.integrations.slurm.port import JobInfo, JobSpec, SlurmError
+from app.integrations.slurm.port import JobInfo, JobSpec, Reservation, SlurmError
 
 API = "/slurm/v0.0.45"
 
@@ -50,6 +50,7 @@ def _job(raw: dict[str, Any]) -> JobInfo:
         end_time=_time(raw.get("end_time")),
         comment=raw.get("comment") or None,
         exit_code=code,
+        cpus=_number(raw.get("cpus")),
     )
 
 
@@ -126,6 +127,46 @@ class SlurmClient:
         params = {"update_time": int(since.timestamp())} if since else None
         reply = await self._call("GET", "/jobs/", self.operator, params=params)
         return [_job(raw) for raw in reply.get("jobs") or []]
+
+    async def reservations(self) -> list[Reservation]:
+        reply = await self._call("GET", "/reservations/", self.operator)
+        result = []
+        for raw in reply.get("reservations") or []:
+            start, end = _time(raw.get("start_time")), _time(raw.get("end_time"))
+            cpus = _number(raw.get("core_count"))
+            if start and end and cpus:
+                result.append(Reservation(name=raw.get("name", ""), start=start, end=end, cpus=cpus))
+        return result
+
+    async def partition_cpus(self, partition: str) -> int:
+        return sum(_number(node.get("cpus")) or 0 for node in await self._partition_nodes(partition))
+
+    async def _partition_nodes(self, partition: str) -> list[dict[str, Any]]:
+        reply = await self._call("GET", "/nodes/", self.operator)
+        return [node for node in reply.get("nodes") or [] if partition in (node.get("partitions") or [])]
+
+    async def create_reservation(
+        self, name: str, user: str, start: datetime, minutes: int, cpus: int, partition: str
+    ) -> None:
+        # The body the INFRA queue test sends (step 6): cores on the partition's nodes, one person.
+        nodes = ",".join(node["name"] for node in await self._partition_nodes(partition))
+        body = {
+            "name": name,
+            "users": [user],
+            "node_list": nodes,
+            "core_count": {"set": True, "number": cpus},
+            "start_time": {"set": True, "number": int(start.timestamp())},
+            "duration": {"set": True, "number": minutes},
+        }
+        await self._call("POST", "/reservation", self.operator, json=body)
+
+    async def delete_reservation(self, name: str) -> None:
+        try:
+            await self._call("DELETE", f"/reservation/{name}", self.operator)
+        except SlurmError as error:
+            if "not found" in str(error).lower() or "invalid reservation" in str(error).lower():
+                return
+            raise
 
     async def close(self) -> None:
         await self.http.aclose()

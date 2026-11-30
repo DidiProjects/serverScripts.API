@@ -108,6 +108,7 @@ class SessionRow(Base):
     state: Mapped[str]
     period: Mapped[Any] = mapped_column(TSTZRANGE)
     expected_start: Mapped[datetime | None]
+    estimate_baseline: Mapped[datetime | None]
     started_at: Mapped[datetime | None]
     ends_at: Mapped[datetime | None]
     ended_at: Mapped[datetime | None]

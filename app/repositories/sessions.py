@@ -42,6 +42,19 @@ class SessionRepository:
         )
         return row.tuples().first()
 
+    async def locked_periods(
+        self, project_id: uuid.UUID, start: datetime, end: datetime
+    ) -> list[tuple[datetime, datetime]]:
+        """The periods the project's live sessions hold within [start, end) (the project's lock)."""
+        rows = await self.db.scalars(
+            select(SessionRow.period).where(
+                SessionRow.project_id == project_id,
+                SessionRow.state.in_([s.value for s in LIVE]),
+                text("sessions.period && tstzrange(:start, :end)").bindparams(start=start, end=end),
+            )
+        )
+        return [(period.lower, period.upper) for period in rows]
+
     async def create(self, values: dict[str, Any], start: datetime, end: datetime) -> SessionRow:
         """Inserts the session first in its transaction; a refused one rolls that transaction back,
         so callers must not have written anything before it."""
@@ -103,6 +116,34 @@ class SessionRepository:
             .order_by(SessionRow.created_at)
         )
         return list(rows.tuples().all())
+
+    async def scheduled_due(self, until: datetime) -> list[tuple[SessionRow, ProjectRow, PersonRow]]:
+        """Scheduled sessions whose start is at or before `until`: the ones to start preparing."""
+        rows = await self.db.execute(
+            select(SessionRow, ProjectRow, PersonRow)
+            .join(ProjectRow, ProjectRow.id == SessionRow.project_id)
+            .join(PersonRow, PersonRow.id == SessionRow.person_id)
+            .where(
+                SessionRow.state == "scheduled",
+                text("lower(sessions.period) <= :until").bindparams(until=until),
+            )
+            .order_by(text("lower(sessions.period)"))
+        )
+        return list(rows.tuples().all())
+
+    async def scheduled_hours(self, person_id: uuid.UUID, start: datetime, end: datetime) -> float:
+        """Hours of the person's scheduled sessions starting in [start, end), cancelled ones aside."""
+        total = await self.db.scalar(
+            select(func.coalesce(func.sum(SessionRow.hours), 0)).where(
+                SessionRow.person_id == person_id,
+                SessionRow.mode == "scheduled",
+                SessionRow.state != "cancelled",
+                text("lower(sessions.period) >= :start AND lower(sessions.period) < :end").bindparams(
+                    start=start, end=end
+                ),
+            )
+        )
+        return float(total)
 
     async def running_by_other(self, project_id: uuid.UUID, username: str) -> PersonRow | None:
         """The person of a session running in the project (its job started) who is not `username`."""

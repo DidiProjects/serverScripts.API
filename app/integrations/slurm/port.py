@@ -29,6 +29,17 @@ class JobInfo:
     end_time: datetime | None = None
     comment: str | None = None
     exit_code: str | None = None  # "<code>:<signal>"
+    cpus: int | None = None
+
+
+@dataclass(frozen=True)
+class Reservation:
+    """A Slurm reservation: cores held from `start` to `end` (sessions, services, the AI window)."""
+
+    name: str
+    start: datetime
+    end: datetime
+    cpus: int
 
 
 class SlurmError(Exception):
@@ -44,4 +55,22 @@ class Slurm(Protocol):
 
     async def list_jobs(self, since: datetime | None = None) -> list[JobInfo]:
         """Every job changed since `since`, as the operator identity (reconciliation)."""
+        ...
+
+    async def reservations(self) -> list[Reservation]:
+        """Every reservation, as the operator identity (free periods)."""
+        ...
+
+    async def partition_cpus(self, partition: str) -> int:
+        """The cores of the nodes in `partition`, as the operator identity."""
+        ...
+
+    async def create_reservation(
+        self, name: str, user: str, start: datetime, minutes: int, cpus: int, partition: str
+    ) -> None:
+        """Cores of `partition`'s nodes held for `user` alone from `start`, as the operator."""
+        ...
+
+    async def delete_reservation(self, name: str) -> None:
+        """As the operator; a reservation already gone is not an error."""
         ...

@@ -96,6 +96,7 @@ CREATE TABLE sessions (
                                                      'ready', 'ending', 'ended', 'cancelled')),
     period            TSTZRANGE NOT NULL,         -- reservado (marcado) ou previsto (asap)
     expected_start    TIMESTAMPTZ,                -- asap: start_time do Slurm
+    estimate_baseline TIMESTAMPTZ,   -- previsão do último e-mail de adiantamento (4.4)
     started_at        TIMESTAMPTZ,
     ends_at           TIMESTAMPTZ,
     ended_at          TIMESTAMPTZ,
@@ -254,6 +255,7 @@ CREATE TABLE events_outbox (
 | `schedule.lead_minutes` | `[30, 20160]` (30 min a 14 dias) |
 | `schedule.slot_minutes` | 30 |
 | `schedule.asap_slack` | `{ "cpus": 2 }` |
+| `schedule.reserve_slack` | `{ "cpus": 4 }`: núcleos que o agendamento sempre deixa livres (ARQUITETURA 8.1) |
 | `idle.warn_minutes`, `idle.end_minutes` | 20, 30 |
 | `idle.cpu_threshold` | 0.05 |
 | `prep.limits` | `{ "cpus": 2, "minutes": 30 }` |

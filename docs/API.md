@@ -138,8 +138,16 @@ do projeto, e movidas ao destino no fim, depois de conferir o `sha256`. Evento `
 }
 ```
 
-`windows` traz as faixas em que **um início** é possível (a sessão inteira cabe a partir dele).
-`asap` é a previsão para "assim que possível".
+`windows` traz as faixas em que **um início** é possível (a sessão inteira cabe a partir dele):
+inícios de `start` até `end` exclusivo, de `slot_minutes` em `slot_minutes`; nunca antes da
+antecedência mínima nem depois da máxima (`schedule.lead_minutes`). Conta reservas do Slurm (outras
+sessões marcadas, serviços, a janela da IA), jobs em execução até o fim deles, a folga sempre livre
+(`schedule.reserve_slack`) e a tranca do projeto.
+`asap` é a previsão para "assim que possível": agora, se os núcleos estão livres pela duração inteira
+deixando `schedule.asap_slack`; senão o primeiro bloco em que estão. `reason`: `free`, `reservation`,
+`busy` (jobs em execução) ou `locked` (outra sessão do projeto); `expected_start: null` quando não
+cabe na janela consultada. Limites: `session.cpus`, `session.hours`, `days` de 1 a 14
+(`422 limit_exceeded`); Slurm fora: `503 platform_unavailable`.
 
 ### `POST /v1/sessions`
 
@@ -157,7 +165,17 @@ do projeto, e movidas ao destino no fim, depois de conferir o `sha256`. Evento `
 
 - Não há campo de memória: cada núcleo traz `limits.memory_mb_per_cpu` (plano, decisão 12.22), e a
   resposta mostra o total em `memory_mb`.
-- `mode`: `scheduled` (exige `start`, garantido) ou `asap`.
+- `mode`: `scheduled` (exige `start`, garantido) ou `asap`. Com `scheduled`, `start` tem fuso, cai num
+  bloco de `schedule.slot_minutes` e respeita `schedule.lead_minutes` (senão `422 invalid_request`).
+  Sob o lock global de agendamento, a API confere o período de novo, grava a sessão (`scheduled`) e
+  reserva os núcleos no Slurm só para a pessoa; período tomado ou Slurm recusando: `409 slot_taken`,
+  sem nada gravado; outra sessão do projeto no período: `409 project_locked`. `POST
+  /v1/sessions/{id}/end` numa sessão marcada cancela: apaga a reserva primeiro (`503` se o Slurm
+  não responde, e a sessão continua marcada).
+  Horas marcadas por pessoa na semana (segunda a domingo, UTC) além de
+  `schedule.weekly_hours_per_person`: `422 weekly_hours_exceeded` com `limit` e `booked`. Trinta minutos
+  antes do início, a tarefa `start_scheduled` do worker submete a preparação (se há pacotes) ou já o
+  job do IDE, com `reservation` nos `user_options` do hub: o job espera a reserva na fila e começa na hora.
 - `packages`: opcional, por runtime; o que não vier usa a lista do projeto (ou a padrão). Com algum pacote,
   a sessão começa em `preparing`: o job de preparação roda antes, e o IDE só sobe depois dele. Falha em
   pacote não impede a sessão: ela segue com `preparation.failed` (`[{runtime, package, reason}]`).
@@ -237,6 +255,12 @@ id: 18342
 event: session.queued
 data: {"session_id":"4b0c…","project":"painel-vendas","position":2,"expected_start":"…"}
 ```
+
+Uma conexão nova começa do evento mais recente (não recebe o passado). Ao reconectar com o cabeçalho
+`Last-Event-ID`, recebe o que perdeu nos últimos 5 minutos, em ordem. A cada 25 s sem evento chega
+um comentário `: heartbeat`, para o Pangolin e o Caddy não fecharem a conexão. Cada evento tem um
+público (`{"project": slug}`, `{"person": username}` ou `{"admin": true}`) e só chega a quem
+pertence a ele.
 
 | Evento | Quem recebe | Dados |
 |---|---|---|
