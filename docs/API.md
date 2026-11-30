@@ -328,8 +328,8 @@ arquivo.
 | `GET /admin/images` | as imagens dos IDEs que a plataforma roda (`IDE_IMAGES`, definido pelo Compose do INFRA com as mesmas tags) |
 | `GET /admin/clients`, `PUT /admin/clients/{id}` | serviços externos: classe, cotas, avisos |
 | `GET /admin/llm/batches` | lotes de IA |
-| `GET /admin/audit` | auditoria (alvos de arquivo como contagem, tamanho e hash) |
-| `GET /admin/egress/events` | saídas e bloqueios por sessão (destino, bytes) |
+| `GET /admin/audit` | auditoria, mais recente primeiro (`action`, `project`, `before` = id para paginar, `limit` ≤ 500); alvos de arquivo como hash e tamanho |
+| `GET /admin/egress/events` | saídas e bloqueios, mais recente primeiro (`session_id`, `decision`, `before`, `limit`): sessão, projeto, pessoa, origem, destino, método, bytes, `changes` (arquivos de um push, contagem), commits, motivo do bloqueio. Acima de `egress.alert_bytes_per_day` enviados por uma sessão num dia (UTC), um alerta só: evento `admin.egress_alert` e auditoria `egress.alert` |
 
 ---
 
@@ -346,4 +346,4 @@ cru, chave `internal_hmac.key` em hexadecimal).
 |---|---|---|
 | `POST /internal/slurm/events` | `PrologSlurmctld` / `EpilogSlurmctld` | `{ "job_id", "event": "start" \| "end", "state", "exit_code" }`. No `start`, `state` = `"RUNNING"` e `exit_code` = `null`; no `end`, `state` = `null` (o Slurm não dá o estado final ao `EpilogSlurmctld`: vem da reconciliação) e `exit_code` = `"<saída>:<sinal>"` |
 | `POST /internal/projects/{slug}/key` | prólogo do nó (`project-key.py`) | `{ "job_id" }` → `{ "key" }`, só para um job vivo (sessão ou preparação) daquele projeto; se a API ainda não sabe o job da sessão, confere no hub. Senão `404`. Cada entrega fica na auditoria (`project.key_released`), sem a chave |
-| `POST /internal/egress/events` | `egress-log` (registros do `pkg-proxy` e do `egress-proxy`), `git-gateway` | `{ "events": [ { "at", "job_id", "source": "pkg" \| "proxy" \| "git", "destination", "method", "bytes_out", "bytes_in", "decision": "allowed" \| "blocked", "block_reason" } ] }`, até 500 por lote. `at` em ISO 8601 (UTC); `destination` é domínio ou origem pública, nunca caminho; `job_id` é o job do Slurm da sessão (a API acha a sessão por `slurm_job_id`) ou `null` quando a origem não distingue sessões (espelhos) ou a credencial foi recusada; `block_reason`: `method` (tentativa de publicar), `denied`, `auth` (token recusado). Um lote sem resposta 2xx volta inteiro na rodada seguinte, então a API grava o lote todo ou nada e só responde 2xx depois de gravar |
+| `POST /internal/egress/events` | `egress-log` (registros do `pkg-proxy` e do `egress-proxy`), `git-gateway` | `{ "events": [ { "at", "job_id", "source": "pkg" \| "proxy" \| "git", "destination", "method", "bytes_out", "bytes_in", "decision": "allowed" \| "blocked", "block_reason" } ] }`, até 500 por lote. `at` em ISO 8601 (UTC); `destination` é domínio ou origem pública, nunca caminho; `job_id` é o job do Slurm da sessão (a API acha a sessão por `slurm_job_id`) ou `null` quando a origem não distingue sessões (espelhos) ou a credencial foi recusada; `block_reason`: `method` (tentativa de publicar), `denied`, `auth` (token recusado). O `git-gateway` manda também `files` e `commits` do push. Um lote sem resposta 2xx volta inteiro na rodada seguinte, então a API grava o lote todo ou nada e só responde 2xx depois de gravar |

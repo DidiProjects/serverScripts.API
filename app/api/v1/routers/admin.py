@@ -2,20 +2,23 @@
 admin group and a second factor (require_admin); metadata only."""
 
 import uuid
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 
 from app.api.v1.dependencies import Admin, Db
 from app.api.v1.integrations import get_hub, get_mailer, get_slurm, get_storage_gateway
+from app.api.v1.internal.egress import egress_service
 from app.core.config import get_settings
 from app.domain.schemas.admin import (
     AdminExtend,
     AdminProject,
     AdminQueue,
+    AuditRecord,
     ClassChange,
     ClassesChange,
     ClassLimit,
+    EgressRecord,
     IdeImage,
     ProjectChange,
     Server,
@@ -33,6 +36,7 @@ from app.repositories.projects import ProjectRepository
 from app.services.admin import AdminService
 from app.services.admin_projects import AdminProjects
 from app.services.audit import AuditService
+from app.services.egress import EgressService
 from app.services.sessions import build_session_service
 
 router = APIRouter(prefix="/v1/admin", tags=["admin"])
@@ -141,3 +145,32 @@ async def replace_default_list(
 @router.get("/images")
 async def images(admin: Admin) -> list[IdeImage]:
     return [IdeImage(ide=ide, image=image) for ide, image in sorted(get_settings().IDE_IMAGES.items())]
+
+
+Egress = Annotated[EgressService, Depends(egress_service)]
+
+
+@router.get("/egress/events")
+async def egress_events(
+    admin: Admin,
+    service: Egress,
+    session_id: uuid.UUID | None = None,
+    decision: Annotated[Literal["allowed", "blocked"] | None, Query()] = None,
+    before: Annotated[int | None, Query(gt=0)] = None,
+    limit: Annotated[int, Query(gt=0, le=500)] = 100,
+) -> list[EgressRecord]:
+    """Newest first; `before` (an id) pages back."""
+    return [EgressRecord(**row) for row in await service.events(session_id, decision, before, limit)]
+
+
+@router.get("/audit")
+async def audit(
+    admin: Admin,
+    service: Egress,
+    action: Annotated[str | None, Query(max_length=64)] = None,
+    project: Annotated[str | None, Query(pattern=r"^[a-z0-9][a-z0-9-]{1,62}$")] = None,
+    before: Annotated[int | None, Query(gt=0)] = None,
+    limit: Annotated[int, Query(gt=0, le=500)] = 100,
+) -> list[AuditRecord]:
+    """Newest first. File targets are hashes with their size (the audit never stores names)."""
+    return [AuditRecord(**row) for row in await service.audit_log(action, project, before, limit)]

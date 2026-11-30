@@ -108,3 +108,34 @@ class ProjectChange(BaseModel):
 class IdeImage(BaseModel):
     ide: str
     image: str
+
+
+class EgressRecord(BaseModel):
+    id: int
+    at: datetime
+    session_id: uuid.UUID | None
+    project: str | None
+    person: str | None
+    source: str
+    destination: str
+    method: str | None
+    bytes_out: int
+    bytes_in: int
+    # git push: how many files changed, a count. Not "files": admin schemas carry no file fields.
+    changes: int | None
+    commits: int | None
+    decision: str
+    block_reason: str | None
+
+
+class AuditRecord(BaseModel):
+    id: int
+    at: datetime
+    actor_kind: str
+    actor: str | None
+    action: str
+    project: str | None
+    target_kind: str | None
+    target_ref: str | None
+    size_bytes: int | None
+    details: dict[str, Any] | None
