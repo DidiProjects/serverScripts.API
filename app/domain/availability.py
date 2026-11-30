@@ -137,3 +137,10 @@ def asap(
             return Asap(start, reason)
         start += platform.slot
     return Asap(None, reason)
+
+
+def free_through(node_cpus: int, holds: list[Hold], cpus: int, start: datetime, end: datetime) -> bool:
+    """Whether `cpus` cores stay free all through [start, end), with no slack: what more time for a
+    session already running needs (its cores are taken; only what others hold then can stop it)."""
+    used, _ = _used(holds, start, end)
+    return node_cpus - used >= cpus

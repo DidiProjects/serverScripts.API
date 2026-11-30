@@ -225,7 +225,7 @@ ganchos aceleram; a reconciliação garante.
 | `start_preparations` | 1 min | sessões `scheduled` que começam em ≤ 30 min: submete a preparação |
 | `watch_estimates` | (no `reconcile_jobs`, 10 s) | atualiza `expected_start` das sessões `queued` e publica `session.estimate_changed`; adiantou ≥ `estimate.notify_earlier_minutes` desde o último e-mail (`estimate_baseline`) → e-mail |
 | `idle_check` | 1 min | inatividade: sem navegador (`last_activity` do hub) **e** CPU parada (seção 8.3); aviso aos 20 min, encerra aos 30 |
-| `end_warnings` | 1 min | avisos de 30 e 5 min antes do fim (e-mail e evento; no IDE, o próprio job avisa) |
+| `end_warnings` | 1 min | avisos de 30 e 5 min antes do fim, um de cada (`end_warned`): evento `session.ending` para a dona; aos 30, também e-mail. No IDE, o próprio job avisa |
 | `sync_members` | 5 min | membros dos grupos `exec-proj-*` no authentik → `project_members` |
 | `ingest_egress` | contínuo | consome os registros da camada de saída; alerta de volume (seção 9) |
 | `retention` | diária, 03:00 | aviso de 7 dias; encerramento de projetos expirados (arquivos + chave no OpenBao) |

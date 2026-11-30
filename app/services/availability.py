@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 
 from app.core.errors import LimitExceeded, PlatformUnavailable
 from app.core.logging import get_logger
-from app.domain.availability import Asap, Hold, Platform, Request, Window, asap, windows
+from app.domain.availability import Asap, Hold, Platform, Request, Window, asap, free_through, windows
 from app.infrastructure.database.models import ProjectRow
 from app.integrations.slurm.port import Slurm, SlurmError
 from app.repositories.sessions import SessionRepository
@@ -98,3 +98,26 @@ class AvailabilityService:
         return any(
             w.start <= start < w.end and (start - w.start) % slot == timedelta(0) for w in found.windows
         )
+
+    async def can_extend(
+        self, project: ProjectRow, session_id, job_id: int, cpus: int, start: datetime, end: datetime
+    ) -> bool:
+        """Whether a running session (job `job_id`) may go on from `start` to `end`: no other
+        session of the project then, and its cores not promised to a reservation or still held by
+        another job."""
+        if await self.sessions.locked_periods(project.id, start, end, besides=session_id):
+            return False
+        try:
+            node_cpus = await self.slurm.partition_cpus(SESSION_PARTITION)
+            reservations = await self.slurm.reservations()
+            jobs = await self.slurm.list_jobs()
+        except SlurmError as error:
+            log.warning("extension: slurm unavailable", extra={"error": str(error)})
+            raise PlatformUnavailable("Não foi possível consultar a agenda agora; tente de novo.") from None
+        holds = [Hold(r.start, r.end, r.cpus, "reservation") for r in reservations]
+        holds += [
+            Hold(start, job.end_time, job.cpus, "job")
+            for job in jobs
+            if job.job_id != job_id and job.state in HOLDING and job.cpus and job.end_time
+        ]
+        return free_through(node_cpus, holds, cpus, start, end)

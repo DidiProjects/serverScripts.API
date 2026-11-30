@@ -18,6 +18,14 @@ class SessionRequest(BaseModel):
     packages: dict[Runtime, list[str]] | None = None
 
 
+class ExtendRequest(BaseModel):
+    hours: float = Field(gt=0, le=48)
+
+
+class ResizeRequest(BaseModel):
+    cpus: int = Field(gt=0, le=256)
+
+
 class ProjectRef(BaseModel):
     slug: str
     name: str

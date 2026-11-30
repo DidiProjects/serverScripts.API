@@ -11,8 +11,11 @@ from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
 
 from sqlalchemy import text
+from sqlalchemy.dialects.postgresql import Range
+from sqlalchemy.exc import IntegrityError
 
 from app.core.errors import (
+    CannotExtend,
     Forbidden,
     InvalidRequest,
     LimitExceeded,
@@ -64,6 +67,8 @@ PREP_LEAD = timedelta(minutes=30)
 # offset, so the image needs no time zone database.
 SHOWN_ZONE = timezone(timedelta(hours=-3))
 _FAILED = {"FAILED", "NODE_FAIL", "BOOT_FAIL", "OUT_OF_MEMORY"}
+# Warnings before a session's end, in minutes (ARQUITETURA, section 6); the 30 one also e-mails.
+END_WARNINGS = (30, 5)
 
 
 class SessionService:
@@ -476,6 +481,136 @@ class SessionService:
             target_ref=str(session.id),
         )
 
+    # --- more time, other cores ------------------------------------------------------------------
+
+    async def extend(
+        self,
+        person: Person,
+        session: SessionRow,
+        project: ProjectRow,
+        owner: PersonRow,
+        hours: float,
+    ) -> None:
+        """More time for an open session (roadmap 5.1): refused when another session of the project
+        or a reservation needs the time or the cores, or past the admin's hours. Under the
+        scheduling lock, so a booking cannot take the same period meanwhile."""
+        if owner.username != person.username:
+            raise Forbidden("Só quem abriu a sessão pede mais tempo.")
+        limits = await self.settings.all()
+        step, allowed = limits["session.extend_step_hours"], limits["session.hours"]
+        if hours % step:
+            raise InvalidRequest("Peça mais tempo em passos de horas inteiras.", step_hours=step)
+        if State(session.state) not in (State.STARTING, State.READY) or not session.ends_at:
+            raise CannotExtend("Só uma sessão aberta pode ser estendida.", reason="not_open")
+        if session.slurm_reservation:
+            # The job runs inside its booking's reservation, which Slurm ends at the booked time.
+            raise CannotExtend("Uma sessão marcada termina no horário marcado.", reason="scheduled")
+        total = float(session.hours) + hours
+        if total > allowed["max"]:
+            raise LimitExceeded(hours=[allowed["min"], allowed["max"]])
+
+        db = self.sessions.db
+        await db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": SCHEDULE_LOCK})
+        start, end = session.ends_at, session.ends_at + timedelta(hours=hours)
+        free = AvailabilityService(self.slurm, self.sessions, self.settings)
+        if not await free.can_extend(project, session.id, session.slurm_job_id, session.cpus, start, end):
+            raise CannotExtend("O tempo depois desta sessão já está reservado.", reason="taken")
+        session_id, job_id, begin = session.id, session.slurm_job_id, session.period.lower
+        try:
+            await self.sessions.set(
+                session_id,
+                period=Range(begin, end, bounds="[)"),
+                hours=Decimal(str(total)),
+                ends_at=end,
+                end_warned=None,
+            )
+        except IntegrityError:
+            await db.rollback()
+            raise CannotExtend("O tempo depois desta sessão já está reservado.", reason="taken") from None
+        try:
+            await self.slurm.set_time_limit(job_id, round(total * 60))
+        except SlurmError as error:
+            await db.rollback()
+            log.error("time limit not raised", extra={"error_type": type(error).__name__})
+            raise PlatformUnavailable("Não foi possível estender agora; tente de novo.") from None
+        await self.audit.record(
+            Actor("person", owner.id),
+            "session.extended",
+            project_id=project.id,
+            target_kind="session",
+            target_ref=str(session_id),
+            details={"hours": hours, "ends_at": end.isoformat()},
+        )
+        await db.commit()
+
+    async def resize(
+        self, person: Person, session: SessionRow, project: ProjectRow, owner: PersonRow, cpus: int
+    ) -> None:
+        """Other cores for a session still waiting (roadmap 5.1), e.g. fewer to start sooner. The
+        job keeps its place in the queue; one in preparation takes them when it is submitted."""
+        if owner.username != person.username:
+            raise Forbidden("Só quem abriu a sessão muda os núcleos.")
+        limits = (await self.settings.all())["session.cpus"]
+        if not limits["min"] <= cpus <= limits["max"]:
+            raise LimitExceeded(cpus=[limits["min"], limits["max"]])
+        if State(session.state) is State.QUEUED:
+            await self.refresh(session, project, owner)
+        state = State(session.state)
+        if state not in (State.PREPARING, State.QUEUED) or (
+            state is State.QUEUED and not session.slurm_job_id
+        ):
+            raise InvalidRequest("Só uma sessão na fila muda de núcleos.")
+        if state is State.QUEUED:
+            try:
+                await self.slurm.set_cpus(session.slurm_job_id, cpus, owner.username)
+            except SlurmError as error:
+                log.warning("cores not changed", extra={"error_type": type(error).__name__})
+                raise PlatformUnavailable("A fila não aceitou a mudança agora; tente de novo.") from None
+        memory = cpus * self.memory_mb_per_cpu
+        await self.sessions.set(session.id, cpus=cpus, memory_mb=memory)
+        session.cpus, session.memory_mb = cpus, memory
+        await self.audit.record(
+            Actor("person", owner.id),
+            "session.resized",
+            project_id=project.id,
+            target_kind="session",
+            target_ref=str(session.id),
+            details={"cpus": cpus},
+        )
+
+    async def warn_end(
+        self, session: SessionRow, project: ProjectRow, owner: PersonRow, now: datetime
+    ) -> bool:
+        """The warning due for an open session near its end, once each: an event for the person
+        and, at 30 minutes, an e-mail. The IDE shows its own (the job reads Slurm's end)."""
+        left = session.ends_at - now
+        if left <= timedelta(0):
+            return False
+        due = min(m for m in END_WARNINGS if left <= timedelta(minutes=m))
+        if session.end_warned is not None and session.end_warned <= due:
+            return False
+        await self.notifier.event(
+            {"person": owner.username},
+            "session.ending",
+            {
+                "session_id": str(session.id),
+                "project": project.slug,
+                "minutes_left": due,
+                "ends_at": session.ends_at.isoformat(),
+            },
+        )
+        if due == END_WARNINGS[0]:
+            local = session.ends_at.astimezone(SHOWN_ZONE).strftime("%H:%M")
+            await self.notifier.email(
+                owner.email,
+                f"Sua sessão em {project.name} termina em 30 minutos",
+                f"Sua sessão no projeto {project.name} termina às {local}.\n"
+                "Salve o que estiver fazendo. Se precisar de mais tempo, estenda a sessão pelo portal.",
+            )
+        await self.sessions.set(session.id, end_warned=due)
+        session.end_warned = due
+        return True
+
     async def _apply(
         self, session: SessionRow, event: Event, reason: EndReason | None = None, *, now: datetime, **values
     ) -> None:
@@ -572,6 +707,23 @@ async def start_scheduled(service: SessionService, now: datetime | None = None) 
                 extra={"session": str(session.id), "error_type": type(error).__name__},
             )
     return started
+
+
+async def end_warnings(service: SessionService, now: datetime | None = None) -> int:
+    """Warns the open sessions within 30 minutes of their end (roadmap 5.1)."""
+    now = now or datetime.now(UTC)
+    warned = 0
+    for session, project, owner in await service.sessions.ending_by(now + timedelta(minutes=END_WARNINGS[0])):
+        try:
+            warned += await service.warn_end(session, project, owner, now)
+            await service.sessions.db.commit()
+        except Exception as error:
+            await service.sessions.db.rollback()
+            log.error(
+                "end warning not sent",
+                extra={"session": str(session.id), "error_type": type(error).__name__},
+            )
+    return warned
 
 
 async def reconcile(service: SessionService) -> int:

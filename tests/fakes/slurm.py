@@ -16,6 +16,7 @@ class FakeSlurm:
         self.node_cpus: dict[str, int] = {"ide": 16, "ide-net": 16}
         self.reservation_users: dict[str, str] = {}
         self.refuse_reservations = False
+        self.time_limits: dict[int, int] = {}
 
     async def submit(self, job: JobSpec, as_user: str) -> int:
         job_id = next(self._ids)
@@ -61,6 +62,19 @@ class FakeSlurm:
     async def delete_reservation(self, name: str) -> None:
         self.reservation_list = [r for r in self.reservation_list if r.name != name]
         self.reservation_users.pop(name, None)
+
+    async def set_time_limit(self, job_id: int, minutes: int) -> None:
+        if job_id not in self.jobs:
+            raise SlurmError(f"slurmrestd POST /job/{job_id} -> 200 2017: Invalid job id specified")
+        self.time_limits[job_id] = minutes
+
+    async def set_cpus(self, job_id: int, cpus: int, as_user: str) -> None:
+        if self._own(job_id, as_user) is None:
+            raise SlurmError(f"slurmrestd POST /job/{job_id} -> 200 2017: Invalid job id specified")
+        spec, user, info = self.jobs[job_id]
+        if info.state != "PENDING":
+            raise SlurmError(f"slurmrestd POST /job/{job_id} -> 200 2016: Job is no longer pending")
+        self.jobs[job_id] = (replace(spec, cpus=cpus), user, replace(info, cpus=cpus))
 
     def set_state(self, job_id: int, state: str, **changes) -> None:
         spec, user, info = self.jobs[job_id]

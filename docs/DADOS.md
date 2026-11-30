@@ -97,6 +97,7 @@ CREATE TABLE sessions (
     period            TSTZRANGE NOT NULL,         -- reservado (marcado) ou previsto (asap)
     expected_start    TIMESTAMPTZ,                -- asap: start_time do Slurm
     estimate_baseline TIMESTAMPTZ,   -- previsão do último e-mail de adiantamento (4.4)
+    end_warned        SMALLINT,      -- último aviso de fim enviado: 30 ou 5 (5.1); estender zera
     started_at        TIMESTAMPTZ,
     ends_at           TIMESTAMPTZ,
     ended_at          TIMESTAMPTZ,

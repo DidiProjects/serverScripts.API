@@ -29,7 +29,7 @@ from app.repositories.people import PeopleRepository
 from app.repositories.projects import ProjectRepository
 from app.repositories.settings import SettingsRepository
 from app.services.members import IdNumbering, MemberSync
-from app.services.sessions import build_session_service, reconcile, start_scheduled
+from app.services.sessions import build_session_service, end_warnings, reconcile, start_scheduled
 from app.services.storage import ProjectStorage
 
 log = get_logger(__name__)
@@ -83,6 +83,13 @@ def start_scheduled_task(hub: Hub, slurm: Slurm) -> Task:
     return Task("start_scheduled", 60, run)
 
 
+def end_warnings_task(hub: Hub, slurm: Slurm) -> Task:
+    async def run(db: AsyncSession) -> object:
+        return await end_warnings(build_session_service(db, hub, slurm))
+
+    return Task("end_warnings", 60, run)
+
+
 def reconcile_jobs_task(hub: Hub, slurm: Slurm) -> Task:
     async def run(db: AsyncSession) -> object:
         return await reconcile(build_session_service(db, hub, slurm))
@@ -108,6 +115,7 @@ async def main() -> None:
         sync_members_task(authentik),
         project_storage_task(get_key_store(), get_storage_gateway()),
         start_scheduled_task(get_hub(), get_slurm()),
+        end_warnings_task(get_hub(), get_slurm()),
         reconcile_jobs_task(get_hub(), get_slurm()),
     ]
     log.info("worker started", extra={"tasks": [t.name for t in tasks]})
