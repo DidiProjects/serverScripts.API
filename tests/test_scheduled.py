@@ -6,6 +6,7 @@ from sqlalchemy import text
 
 from app.domain.availability import align_up
 from app.integrations.slurm.port import Reservation
+from app.services.sessions import build_session_service, start_scheduled
 from tests.conftest import bearer
 
 ANA = ("ana", ["exec-proj-painel"])
@@ -105,3 +106,67 @@ async def test_cancelling_frees_the_reservation(client, fakes, project):
     assert slurm.reservation_list == []
     again = await client.post("/v1/sessions", json=book(soon()), headers=bearer(*BIA))
     assert again.status_code == 201
+
+
+async def start_due(db_sessions, fakes, prep_status, now):
+    hub, slurm = fakes
+    async with db_sessions() as db:
+        return await start_scheduled(build_session_service(db, hub, slurm, prep_status), now)
+
+
+async def weekly(db_sessions, hours: int) -> None:
+    async with db_sessions() as db:
+        await db.execute(
+            text(
+                "UPDATE admin_settings SET value = CAST(:v AS jsonb) "
+                "WHERE key = 'schedule.weekly_hours_per_person'"
+            ),
+            {"v": str(hours)},
+        )
+        await db.commit()
+
+
+async def test_the_weekly_hours_are_the_admin_s(client, fakes, project, db_sessions):
+    # admin_settings outlives each test (conftest): put the limit back whatever happens.
+    await weekly(db_sessions, 3)
+    try:
+        start = soon()
+        if start.weekday() == 6 and start.hour >= 20:  # keep both bookings in one week
+            start += timedelta(hours=6)
+        assert (await client.post("/v1/sessions", json=book(start), headers=bearer(*ANA))).status_code == 201
+        second = await client.post(
+            "/v1/sessions", json=book(start + timedelta(hours=2)), headers=bearer(*ANA)
+        )
+        assert (second.status_code, second.json()["code"]) == (422, "weekly_hours_exceeded")
+        assert second.json()["limit"] == 3
+    finally:
+        await weekly(db_sessions, 40)
+
+
+async def test_thirty_minutes_before_the_ide_waits_in_its_reservation(
+    client, fakes, project, prep_status, db_sessions
+):
+    hub, _ = fakes
+    start = soon()
+    session = (await client.post("/v1/sessions", json=book(start), headers=bearer(*ANA))).json()
+
+    assert await start_due(db_sessions, fakes, prep_status, start - timedelta(minutes=40)) == 0
+    assert await start_due(db_sessions, fakes, prep_status, start - timedelta(minutes=30)) == 1
+
+    queued = (await client.get(f"/v1/sessions/{session['id']}", headers=bearer(*ANA))).json()
+    assert queued["state"] == "queued"
+    assert hub.options[("ana", "painel")]["reservation"].startswith("sess-")
+
+
+async def test_with_packages_the_preparation_runs_first(client, fakes, project, prep_status, db_sessions):
+    hub, slurm = fakes
+    start = soon()
+    asked = book(start, packages={"python": ["numpy"]})
+    session = (await client.post("/v1/sessions", json=asked, headers=bearer(*ANA))).json()
+
+    assert await start_due(db_sessions, fakes, prep_status, start - timedelta(minutes=25)) == 1
+
+    preparing = (await client.get(f"/v1/sessions/{session['id']}", headers=bearer(*ANA))).json()
+    assert preparing["state"] == "preparing"
+    assert [spec.partition for spec, _, _ in slurm.jobs.values()] == ["prep"]
+    assert ("ana", "painel") not in hub.options

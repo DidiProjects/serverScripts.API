@@ -21,6 +21,7 @@ from app.core.errors import (
     ProjectLocked,
     SlotTaken,
     TooManySessions,
+    WeeklyHoursExceeded,
 )
 from app.core.logging import get_logger
 from app.core.principal import Person
@@ -55,6 +56,8 @@ _FINISHED = {
 }
 # pg_advisory_xact_lock key shared by every scheduling transaction (ARQUITETURA 8.1).
 SCHEDULE_LOCK = 0x5C4ED
+# How long before its start a scheduled session is prepared (plan: 30 min).
+PREP_LEAD = timedelta(minutes=30)
 _FAILED = {"FAILED", "NODE_FAIL", "BOOT_FAIL", "OUT_OF_MEMORY"}
 
 
@@ -173,6 +176,11 @@ class SessionService:
         end = start + timedelta(hours=request.hours)
         db = self.sessions.db
         await db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": SCHEDULE_LOCK})
+        week = (start - timedelta(days=start.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
+        weekly = limits["schedule.weekly_hours_per_person"]
+        booked = await self.sessions.scheduled_hours(row.id, week, week + timedelta(days=7))
+        if booked + request.hours > weekly:
+            raise WeeklyHoursExceeded(limit=weekly, booked=booked)
         holder = await self.sessions.holder(project.id, start, end)
         if holder:
             held, by = holder
@@ -234,6 +242,22 @@ class SessionService:
         await db.commit()
         return session
 
+    async def start_due(
+        self, session: SessionRow, project: ProjectRow, owner: PersonRow, now: datetime
+    ) -> None:
+        lists = session.packages or {}
+        await self._apply(
+            session, Event.PREP_DUE, now=now, prep_state="running" if any(lists.values()) else None
+        )
+        await self.sessions.db.commit()
+        if any(lists.values()):
+            limits = await self.settings.all()
+            await self._submit_prep(session, project, owner.username, lists, limits["prep.limits"], now)
+            return
+        await self._apply(session, Event.PREP_DONE, now=now)
+        await self.sessions.db.commit()
+        await self._start_ide(session, project, owner.username, now)
+
     async def _lists(self, project: ProjectRow, request: SessionRequest) -> dict[str, list[str]]:
         """The lists to prepare: the request's runtimes where it gives them, the project's (or the
         admin's default) for the rest; every name as the platform's installer accepts it."""
@@ -282,6 +306,9 @@ class SessionService:
             "account": f"proj-{project.slug}",
             "internet": bool(session.internet),
         }
+        if session.slurm_reservation:
+            # The job waits in the queue for its reservation, so it can be submitted early.
+            options["reservation"] = session.slurm_reservation
         try:
             await self.hub.start(username, project.slug, options)
         except HubError as error:
@@ -484,6 +511,24 @@ def build_session_service(db, hub: Hub, slurm: Slurm, prep: PrepStatus | None = 
         prep if prep is not None else PrepStatusFiles(settings.PREP_LOGS_DIR),
         settings.PREP_LOGS_DIR,
     )
+
+
+async def start_scheduled(service: SessionService, now: datetime | None = None) -> int:
+    """Scheduled sessions within PREP_LEAD of their start (roadmap 4.3): the preparation is
+    submitted, or, with nothing to prepare, the IDE's job, which waits for its reservation. One
+    that fails is logged and stays for the next round only if it did not move."""
+    now = now or datetime.now(UTC)
+    started = 0
+    for session, project, owner in await service.sessions.scheduled_due(now + PREP_LEAD):
+        try:
+            await service.start_due(session, project, owner, now)
+            started += 1
+        except Exception as error:
+            log.error(
+                "scheduled session not started",
+                extra={"session": str(session.id), "error_type": type(error).__name__},
+            )
+    return started
 
 
 async def reconcile(service: SessionService) -> int:
