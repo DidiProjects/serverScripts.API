@@ -87,6 +87,8 @@ async def db_sessions(database) -> AsyncIterator[async_sessionmaker[AsyncSession
         for table in (
             "audit_events",
             "events_outbox",
+            "egress_alerts",
+            "egress_events",
             "uploads",
             "sessions",
             "package_lists",
