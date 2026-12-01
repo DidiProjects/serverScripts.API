@@ -87,7 +87,20 @@ decisão 12.22): o cliente nunca manda memória ao Slurm nem ao hub, só núcleo
 
 **Versão da API:** o caminho `v0.0.45` fica numa constante. A cada atualização do Slurm na
 plataforma, o `openapi.json` novo vai para `tests/contracts/slurm-openapi.json`, e o teste de
-contrato confere que os campos usados existem.
+contrato (`tests/unit/test_slurm_contract.py`) confere que cada chamada do cliente existe, que
+cada campo enviado está no esquema de entrada com tipo compatível e que cada campo lido está no
+de saída. O arquivo sai da imagem do Slurm do serverScripts.INFRA, sem controlador rodando:
+
+```sh
+docker run --rm --entrypoint sh <imagem serverscripts-slurm> -c \
+  'printf "ClusterName=c\nSlurmctldHost=x\nAuthType=auth/jwt\n" > /tmp/slurm.conf;
+   SLURM_CONF=/tmp/slurm.conf slurmrestd --generate-openapi-spec -s slurmctld,slurmdbd -d v0.0.45' \
+  > tests/contracts/slurm-openapi.json
+```
+
+O documento declara `node_list`, `users` e `accounts` como listas (`hostlist_string`,
+`csv_string`), mas o `slurmrestd` aceita também texto separado por vírgula, que é o que o teste de
+fila do INFRA manda: o teste de contrato aceita as duas formas.
 
 ---
 
