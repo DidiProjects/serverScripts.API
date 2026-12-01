@@ -1,10 +1,12 @@
 name: CI
 
+# Actions minutes are counted: a PR into develop is checked, and main is checked again on merge
+# (it publishes). Pushes to work branches and develop run nothing.
 on:
   pull_request:
-    branches: [develop, main]
+    branches: [develop]
   push:
-    branches: [develop, main]
+    branches: [main]
 
 permissions:
   contents: read
