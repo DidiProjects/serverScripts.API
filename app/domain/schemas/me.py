@@ -1,6 +1,12 @@
 from pydantic import BaseModel
 
 
+class IdeOption(BaseModel):
+    id: str
+    name: str
+    available: bool
+
+
 class ProjectSummary(BaseModel):
     slug: str
     name: str

@@ -2,7 +2,7 @@
 tests/security/test_admin_schemas.py walks them)."""
 
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
@@ -191,3 +191,23 @@ class AdminBatch(BaseModel):
     preemptions: int
     created_at: datetime
     finished_at: datetime | None
+
+
+class HistoryEntry(BaseModel):
+    """One line of the admin's history: a person's session, or a service's AI batch or reservation.
+    Metadata only. `id` is the session's, batch's or reservation's (a batch is cancelled by it)."""
+
+    id: uuid.UUID
+    at: datetime
+    kind: Literal["person", "service"]
+    who: str
+    what: Literal["session", "llm_batch", "reservation"]
+    ide: str | None = None
+    project: str | None = None
+    cpus: int | None = None
+    memory_mb: int | None = None
+    duration: timedelta | None = None
+    state: str
+    end_reason: str | None = None
+    items_total: int | None = None
+    items_done: int | None = None

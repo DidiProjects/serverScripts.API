@@ -37,6 +37,12 @@ Convenções:
 `projects` são os grupos `exec-proj-<slug>` do token que existem como projeto ativo. Em `limits`,
 `booked_this_week_hours` e `fair_share` entram com as sessões (fase 3); até lá não vêm.
 
+### `GET /v1/ides`
+
+Os IDEs que uma sessão abre, na ordem do portal: `[{ "id": "jupyter", "name": "JupyterLab",
+"available": true }, …, { "id": "terminal", "name": "Terminal", "available": false }]`. `available`
+é o que o hub sabe iniciar hoje; o Terminal fica indisponível até o INFRA ter a imagem.
+
 ---
 
 ## 2. Projetos e arquivos
@@ -224,6 +230,7 @@ Com `state = ready`: `open_url` (link do JupyterHub para "Voltar ao IDE"), `ends
 | Rota | Uso |
 |---|---|
 | `GET /v1/sessions?state=active` | minhas sessões (ativas, na fila, agendadas) |
+| `GET /v1/sessions?state=past` | o histórico dos meus projetos; `project`, `from` e `to` (RFC 3339 com fuso, pela criação da sessão) filtram |
 | `GET /v1/sessions?state=past` | histórico, com `usage: { "max_memory_mb": 2150, "avg_cpus": 1.6 }` (do `slurmdbd`, minutos depois do fim) e `oversized: true` quando pediu mais de 1 núcleo e usou menos de um quarto tanto dos núcleos (média) quanto da memória (pico) |
 | `GET /v1/sessions/{id}` | detalhe |
 | `GET /v1/sessions/{id}/progress` | SSE do progresso de subida (repasse do JupyterHub) |
@@ -337,6 +344,7 @@ arquivo.
 | `PUT /admin/package-defaults/{runtime}` | `{ "packages": [...] }`: a lista padrão (`r`, `python`, `node`) de todo projeto sem lista própria; nomes validados como nas listas do projeto; auditada pela contagem (nomes como `data.table` parecem arquivo para a auditoria). A leitura é `GET /v1/package-defaults` |
 | `GET /admin/images` | as imagens dos IDEs que a plataforma roda (`IDE_IMAGES`, definido pelo Compose do INFRA com as mesmas tags) |
 | `GET /admin/clients`, `POST /admin/clients`, `PUT /admin/clients/{id}` | serviços externos: cadastro (`authentik_client_id`, nome, `slurm_account`), classe (`normal`, `fundo`), `weekly_hours`, `max_reservation_cpus`, `state` (`active`, `suspended`); auditado |
+| `GET /admin/history` | o que pessoas e serviços rodaram, mais recente primeiro (até 200): sessões encerradas (`what: session`, com IDE e projeto), lotes de IA (`llm_batch`, com itens) e reservas de serviços (`reservation`); cada linha com `at`, `kind` (`person`, `service`), `who`, núcleos, memória, `duration` (ISO 8601) e estado. `kind`, `from` e `to` filtram |
 | `GET /admin/llm/batches` | lotes de IA, mais recentes primeiro: serviço, estado, itens, tempo de IA, interrupções (nunca itens nem respostas) |
 | `POST /admin/llm/batches/{id}/cancel` | cancela o job e encerra o lote como `cancelled`, com as respostas que já tem; auditado |
 | `GET /admin/audit` | auditoria, mais recente primeiro (`action`, `project`, `before` = id para paginar, `limit` ≤ 500); alvos de arquivo como hash e tamanho |

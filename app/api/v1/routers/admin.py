@@ -5,6 +5,7 @@ import uuid
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Query
+from pydantic import AwareDatetime
 
 from app.api.v1.dependencies import Admin, Db
 from app.api.v1.integrations import (
@@ -33,6 +34,7 @@ from app.domain.schemas.admin import (
     ClientRegistered,
     ClientView,
     EgressRecord,
+    HistoryEntry,
     IdeImage,
     ProjectChange,
     Server,
@@ -47,6 +49,7 @@ from app.integrations.openbao.client import KeyStore
 from app.integrations.slurm.port import Slurm
 from app.integrations.storage_gateway.port import StorageGateway
 from app.repositories.clients import ClientRepository
+from app.repositories.history import HistoryRepository
 from app.repositories.packages import PackageListRepository
 from app.repositories.people import PeopleRepository
 from app.repositories.projects import ProjectRepository
@@ -55,6 +58,7 @@ from app.services.admin_projects import AdminProjects
 from app.services.audit import Actor, AuditService
 from app.services.clients import AdminClients
 from app.services.egress import EgressService
+from app.services.history import HistoryService, Kind
 from app.services.llm_batches import LlmBatches
 from app.services.sessions import build_session_service
 
@@ -254,6 +258,22 @@ def admin_batches(
 
 
 Batches = Annotated[LlmBatches, Depends(admin_batches)]
+
+
+def history_service(db: Db) -> HistoryService:
+    return HistoryService(HistoryRepository(db))
+
+
+@router.get("/history")
+async def history(
+    admin: Admin,
+    service: Annotated[HistoryService, Depends(history_service)],
+    kind: Annotated[Kind, Query()] = "all",
+    since: Annotated[AwareDatetime | None, Query(alias="from")] = None,
+    until: Annotated[AwareDatetime | None, Query(alias="to")] = None,
+) -> list[HistoryEntry]:
+    """What people and services ran, newest first (sessions that ended, AI batches, reservations)."""
+    return await service.entries(kind, since, until)
 
 
 @router.get("/llm/batches")
