@@ -65,7 +65,7 @@ pessoa, com `partition: prep`, `qos: normal`, `account: proj-<slug>`, `cpus_per_
 |---|---|
 | `PREP_PROJECT` | slug do projeto |
 | `PREP_SESSION` | id da sessão (nome do arquivo de status) |
-| `PREP_IDE` | `jupyter`, `rstudio` ou `vscode` |
+| `PREP_IDE` | `jupyter`, `rstudio`, `vscode` ou `terminal` |
 | `PREP_R`, `PREP_PYTHON`, `PREP_NODE` | a lista de cada runtime, separada por espaço (`six==1.17.0`, `left-pad@1.3.0`; R sem versão) |
 
 O progresso e o resultado ficam em `/srv/exec/prep-logs/<slug>/<sessão>.json`, reescrito a cada

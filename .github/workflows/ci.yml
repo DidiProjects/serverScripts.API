@@ -97,3 +97,31 @@ jobs:
           docker tag "$IMAGE:$GITHUB_SHA" "$IMAGE:latest"
           docker push "$IMAGE:$GITHUB_SHA"
           docker push "$IMAGE:latest"
+
+  # The published image into the exec VM (serverScripts.INFRA docs/OPERACAO.md, section 3): over
+  # Tailscale to the physical server, which runs infra/deploy.sh in the VM. Migrations run before
+  # the new API starts; a failed start puts the previous tag back and fails this job.
+  deploy:
+    needs: image
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency:
+      group: deploy-exec-vm
+      cancel-in-progress: false
+    steps:
+      - name: Setup Tailscale
+        uses: tailscale/github-action@v2
+        with:
+          authkey: ${{ secrets.TAILSCALE_CLIENT_SECRET }}
+          tags: tag:github-actions
+
+      - name: Setup SSH
+        uses: webfactory/ssh-agent@v0.8.0
+        with:
+          ssh-private-key: ${{ secrets.SSH_PRIVATE_KEY }}
+
+      - name: Deploy
+        run: |
+          ssh -o StrictHostKeyChecking=no -p 1024 "diego@${{ vars.TAILSCALE_IP }}" \
+            "projects/serverScripts.INFRA/infra/deploy-vm.sh api $GITHUB_SHA"

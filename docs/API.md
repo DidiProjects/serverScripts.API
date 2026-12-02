@@ -41,8 +41,9 @@ Convenções:
 ### `GET /v1/ides`
 
 Os IDEs que uma sessão abre, na ordem do portal: `[{ "id": "jupyter", "name": "JupyterLab",
-"available": true }, …, { "id": "terminal", "name": "Terminal", "available": false }]`. `available`
-é o que o hub sabe iniciar hoje; o Terminal fica indisponível até o INFRA ter a imagem.
+"available": true }, …, { "id": "terminal", "name": "Terminal", "available": true }]`. `available`
+é o que o hub sabe iniciar hoje. O Terminal (`ide: "terminal"`) é uma sessão só com a linha de
+comando (INFRA `images/ide-terminal`).
 
 ---
 
