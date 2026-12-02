@@ -1,11 +1,13 @@
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query
+from pydantic import AwareDatetime, ValidationError
 
 from app.api.v1.dependencies import CurrentPerson, Db, require_member
 from app.api.v1.integrations import get_hub, get_mailer, get_prep_status, get_slurm
+from app.core.errors import InvalidRequest
 from app.domain.schemas.sessions import (
     AsapEstimate,
     Availability,
@@ -58,9 +60,16 @@ async def request_session(body: SessionRequest, person: CurrentPerson, db: Db, s
 
 @router.get("")
 async def list_sessions(
-    person: CurrentPerson, sessions: Sessions, state: Annotated[Literal["active", "past"], Query()] = "active"
+    person: CurrentPerson,
+    sessions: Sessions,
+    state: Annotated[Literal["active", "past"], Query()] = "active",
+    project: Annotated[str | None, Query(pattern=r"^[a-z0-9][a-z0-9-]{1,62}$")] = None,
+    since: Annotated[AwareDatetime | None, Query(alias="from")] = None,
+    until: Annotated[AwareDatetime | None, Query(alias="to")] = None,
 ) -> SessionList:
-    rows = await sessions.sessions.for_projects(person.project_slugs, live=state == "active")
+    """The person's projects' sessions; `project`, `from` and `to` narrow the history."""
+    slugs = person.project_slugs & {project} if project else person.project_slugs
+    rows = await sessions.sessions.for_projects(slugs, live=state == "active", since=since, until=until)
     return SessionList(items=[sessions.view(s, p, o, None) for s, p, o in rows])
 
 
@@ -75,12 +84,17 @@ async def availability(
     finder: Annotated[AvailabilityService, Depends(availability_service)],
     project: Annotated[str, Query(pattern=r"^[a-z0-9][a-z0-9-]{1,62}$")],
     cpus: Annotated[int, Query(gt=0, le=256)],
-    hours: Annotated[float, Query(gt=0, le=48)],
+    duration: Annotated[timedelta | None, Query()] = None,
+    hours: Annotated[float | None, Query(gt=0, le=48)] = None,
     start: Annotated[datetime | None, Query(alias="from")] = None,
     days: Annotated[int, Query(gt=0, le=60)] = 7,
 ) -> Availability:
+    try:
+        wanted = ExtendRequest(duration=duration, hours=hours).hours
+    except ValidationError:
+        raise InvalidRequest("duration: send duration (ISO 8601, quarters of an hour) or hours") from None
     row = await require_member(project, person, db)
-    found = await finder.find(row, cpus, hours, start, days)
+    found = await finder.find(row, cpus, wanted, start, days)
     return Availability(
         asap=AsapEstimate(expected_start=found.asap.expected_start, reason=found.asap.reason),
         windows=[AvailabilityWindow(start=w.start, end=w.end) for w in found.windows],
