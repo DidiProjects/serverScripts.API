@@ -11,8 +11,11 @@ from typing import Any
 
 import httpx
 
+from app.core.logging import get_logger
 from app.integrations.slurm.jwt import slurm_token
 from app.integrations.slurm.port import JobClass, JobInfo, JobSpec, JobUsage, Reservation, SlurmError
+
+log = get_logger(__name__)
 
 API = "/slurm/v0.0.45"
 DB_API = "/slurmdb/v0.0.45"
@@ -82,9 +85,12 @@ class SlurmClient:
         key: bytes,
         operator: str,
         transport: httpx.AsyncBaseTransport | None = None,
+        cluster: str = "exec",
     ) -> None:
         self.key = key
         self.operator = operator
+        # ClusterName in INFRA's slurm.conf: accounts and associations are per cluster.
+        self.cluster = cluster
         self.http = httpx.AsyncClient(
             base_url=base_url.rstrip("/"), timeout=httpx.Timeout(15.0, connect=5.0), transport=transport
         )
@@ -250,6 +256,48 @@ class SlurmClient:
             "qos": [{"name": name, "limits": {"max": {"tres": {"total": [{"type": "cpu", "count": count}]}}}}]
         }
         await self._call("POST", "/qos/", self.operator, json=body, db=True)
+
+    # Measured against slurmrestd 26.05 (2026-12-02): adding what exists answers 304 with no errors;
+    # users_association needs "user" although the document marks it optional (422 without it), and
+    # {} leaves each person's default account alone; a delete of what is not there answers 304.
+    async def ensure_account(self, account: str, description: str) -> None:
+        body = {
+            "association_condition": {"accounts": [account], "clusters": [self.cluster]},
+            "account": {"description": description, "organization": "exec"},
+        }
+        await self._call("POST", "/accounts_association/", self.operator, json=body, db=True)
+
+    async def set_account_users(self, account: str, users: set[str]) -> None:
+        body = await self._call(
+            "GET",
+            "/associations/",
+            self.operator,
+            params={"account": account, "cluster": self.cluster},
+            db=True,
+        )
+        current = {a["user"] for a in body.get("associations") or [] if a.get("user")}
+        missing = sorted(users - current)
+        if missing:
+            condition = {"accounts": [account], "users": missing, "clusters": [self.cluster]}
+            await self._call(
+                "POST",
+                "/users_association/",
+                self.operator,
+                json={"association_condition": condition, "user": {}},
+                db=True,
+            )
+        for user in sorted(current - users):
+            try:
+                await self._call(
+                    "DELETE",
+                    "/associations/",
+                    self.operator,
+                    params={"account": account, "user": user, "cluster": self.cluster},
+                    db=True,
+                )
+            except SlurmError as error:
+                # slurmdbd keeps an association while a job of it runs; the next sync removes it.
+                log.warning("association kept for now", extra={"account": account, "error": str(error)})
 
     async def close(self) -> None:
         await self.http.aclose()

@@ -13,6 +13,7 @@ from app.services.members import IdNumbering, MemberSync
 from app.services.storage import ProjectStorage
 from tests.fakes.authentik import FakeAuthentik
 from tests.fakes.keys import FakeKeyStore
+from tests.fakes.slurm import FakeSlurm
 from tests.fakes.storage_gateway import FakeStorageGateway
 
 NOW = datetime(2026, 11, 30, 12, 0, tzinfo=UTC)
@@ -28,6 +29,7 @@ async def sync(db_sessions, *slugs):
             PeopleRepository(db),
             SettingsRepository(db),
             IdNumbering(10000, 20000),
+            FakeSlurm(),
         ).run(NOW)
         await db.commit()
 

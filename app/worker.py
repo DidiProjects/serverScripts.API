@@ -87,13 +87,13 @@ async def run_once(task: Task, db: AsyncSession) -> bool:
     return True
 
 
-def sync_members_task(authentik: Authentik) -> Task:
+def sync_members_task(authentik: Authentik, slurm: Slurm) -> Task:
     settings = get_settings()
     numbering = IdNumbering(settings.AUTHENTIK_UID_START_NUMBER, settings.AUTHENTIK_GID_START_NUMBER)
 
     async def run(db: AsyncSession) -> object:
         sync = MemberSync(
-            authentik, ProjectRepository(db), PeopleRepository(db), SettingsRepository(db), numbering
+            authentik, ProjectRepository(db), PeopleRepository(db), SettingsRepository(db), numbering, slurm
         )
         return await sync.run()
 
@@ -200,7 +200,7 @@ async def main() -> None:
     configure(settings.LOG_LEVEL)
     authentik = AuthentikClient(settings.AUTHENTIK_API_URL, read_secret(settings.AUTHENTIK_API_TOKEN_FILE))
     tasks = [
-        sync_members_task(authentik),
+        sync_members_task(authentik, get_slurm()),
         project_storage_task(get_key_store(), get_storage_gateway()),
         close_projects_task(get_key_store(), get_storage_gateway()),
         retention_task(get_key_store(), get_storage_gateway()),

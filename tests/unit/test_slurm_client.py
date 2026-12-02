@@ -231,3 +231,40 @@ async def test_a_reservation_is_the_body_the_infra_queue_test_sends():
         ("DELETE", "/slurm/v0.0.45/reservation/sess-abc", "scripts-api"),
         ("DELETE", "/slurm/v0.0.45/reservation/gone", "scripts-api"),
     ]
+
+
+async def test_account_users_are_set_to_exactly_the_members():
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content) if request.content else None
+        seen.append((request.method, request.url.path, dict(request.url.params), body))
+        if request.method == "GET":
+            current = [{"account": "proj-painel", "user": ""}, {"account": "proj-painel", "user": "bruno"}]
+            return httpx.Response(200, json={"associations": current, "errors": []})
+        if request.method == "DELETE":
+            # slurmdbd keeps an association while its job runs: the sync goes on.
+            return httpx.Response(200, json={"errors": [{"error_number": 1, "description": "Job(s) active"}]})
+        # Adding what already exists: 304, no body (measured on slurmrestd 26.05).
+        return httpx.Response(304)
+
+    client = client_with(handler)
+    await client.ensure_account("proj-painel", "painel")
+    await client.set_account_users("proj-painel", {"ana", "marina"})
+    await client.close()
+    assert [(m, p.rsplit("/", 2)[-2]) for m, p, _, _ in seen] == [
+        ("POST", "accounts_association"),
+        ("GET", "associations"),
+        ("POST", "users_association"),
+        ("DELETE", "associations"),
+    ]
+    assert seen[0][3]["association_condition"] == {"accounts": ["proj-painel"], "clusters": ["exec"]}
+    assert seen[2][3] == {
+        "association_condition": {
+            "accounts": ["proj-painel"],
+            "users": ["ana", "marina"],
+            "clusters": ["exec"],
+        },
+        "user": {},
+    }
+    assert seen[3][2] == {"account": "proj-painel", "user": "bruno", "cluster": "exec"}

@@ -135,3 +135,13 @@ class Slurm(Protocol):
     async def set_class_cpus(self, name: str, max_cpus: int | None) -> None:
         """The QoS's GrpTRES cpu (None removes the limit), as the operator."""
         ...
+
+    async def ensure_account(self, account: str, description: str) -> None:
+        """A project's Slurm account under root, so it inherits the classes, as the operator; one
+        already there is not an error."""
+        ...
+
+    async def set_account_users(self, account: str, users: set[str]) -> None:
+        """Exactly `users` associated with `account`, as the operator: the missing are added and the
+        others removed (one with a running job stays until it ends)."""
+        ...

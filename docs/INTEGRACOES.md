@@ -177,6 +177,16 @@ o slug, e `individual` com um membro ativo). Pessoas e membros são reescritos a
 que some não encerra o projeto: encerrar é uma decisão (12.16). O gid de um projeto existente não
 muda, porque a pasta em disco é dele; uma diferença vira aviso no log.
 
+**Conta do projeto no Slurm:** na mesma rodada, como operador, a conta `proj-<slug>` (sob `root`,
+herdando as classes `alta`, `normal` e `fundo`) e exatamente os membros ativos associados a ela:
+`POST /slurmdb/v0.0.45/accounts_association/`, `GET /associations/?account=`, `POST
+/users_association/` para quem falta e `DELETE /associations/?account=&user=` para quem saiu. As
+sessões e os jobs de preparação usam essa conta; sem ela o Slurm recusa ("Invalid account"). Medido
+no slurmrestd 26.05: o que já existe responde 304 sem erro; `users_association` exige o campo
+`user` (422 sem ele), e `{}` não mexe na conta padrão da pessoa; uma associação com job rodando
+não sai (fica para a próxima rodada). Falha do Slurm não desfaz a rodada: vira aviso e
+`slurm_failures` no log.
+
 **uid e gid** são calculados como o provedor LDAP do authentik calcula, para baterem com o `sssd`
 do nó: atributo `uidNumber` / `gidNumber`, senão `AUTHENTIK_UID_START_NUMBER + pk` da pessoa e
 `AUTHENTIK_GID_START_NUMBER + num_pk` do grupo. O gid de uma pessoa é o do grupo pessoal (= uid).
