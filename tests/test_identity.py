@@ -34,8 +34,11 @@ async def test_me_lists_the_person_s_active_projects_and_limits(client, db_sessi
     ]
     assert body["limits"] == {
         "cpus": [1, 8],
+        "cpus_default": 2,
         "memory_mb_per_cpu": 2457,
         "hours": [1, 12],
+        "duration": ["PT1H", "PT12H"],
+        "duration_default": "PT4H",
         "concurrent_sessions": 2,
         "weekly_scheduled_hours": 40,
     }
