@@ -87,7 +87,7 @@ CREATE TABLE sessions (
     id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     project_id        UUID NOT NULL REFERENCES projects(id),
     person_id         UUID NOT NULL REFERENCES people(id),
-    ide               TEXT NOT NULL CHECK (ide IN ('rstudio', 'jupyter', 'vscode')),
+    ide               TEXT NOT NULL CHECK (ide IN ('rstudio', 'jupyter', 'vscode', 'terminal')),
     cpus              SMALLINT NOT NULL CHECK (cpus > 0),
     memory_mb         INTEGER NOT NULL CHECK (memory_mb > 0),  -- cpus × fatia por núcleo no pedido (12.22)
     hours             NUMERIC(4,1) NOT NULL CHECK (hours > 0),
