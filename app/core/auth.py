@@ -21,13 +21,23 @@ LEEWAY_SECONDS = 30
 KeyResolver = Callable[[str], Any]
 
 
+JWKS_USER_AGENT = "serverScripts.API"
+
+
 class TokenVerifier:
     def __init__(self, issuer: str, audience: str, admin_group: str, key_for: KeyResolver | None = None):
         self.issuer = issuer
         self.audience = audience
         self.admin_group = admin_group
         if key_for is None:
-            client = jwt.PyJWKClient(f"{issuer.rstrip('/')}/jwks/", cache_keys=True, lifespan=3600)
+            # authentik sits behind Cloudflare, which answers 403 to urllib's default User-Agent
+            # (measured 2026-12-02 on auth.didilv93.com; same cause as trem.API #63).
+            client = jwt.PyJWKClient(
+                f"{issuer.rstrip('/')}/jwks/",
+                cache_keys=True,
+                lifespan=3600,
+                headers={"User-Agent": JWKS_USER_AGENT},
+            )
 
             def key_for(token: str) -> Any:
                 return client.get_signing_key_from_jwt(token).key
