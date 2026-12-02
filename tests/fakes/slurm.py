@@ -20,6 +20,9 @@ class FakeSlurm:
         self.comments: dict[int, str] = {}
         self.usage: dict[int, JobUsage] = {}
         self.node_states: dict[str, tuple[str, str]] = {}
+        # Slurm accounts and the people associated with each (sync_members).
+        self.accounts: dict[str, set[str]] = {}
+        self.refuse_accounts = False
         self.class_list: dict[str, JobClass] = {
             "alta": JobClass("alta", 1000, None),
             "normal": JobClass("normal", 100, None),
@@ -120,6 +123,16 @@ class FakeSlurm:
 
     async def set_class_cpus(self, name: str, max_cpus: int | None) -> None:
         self.class_list[name] = replace(self.class_list[name], max_cpus=max_cpus)
+
+    async def ensure_account(self, account: str, description: str) -> None:
+        if self.refuse_accounts:
+            raise SlurmError("slurmrestd POST /accounts_association/ -> 500")
+        self.accounts.setdefault(account, set())
+
+    async def set_account_users(self, account: str, users: set[str]) -> None:
+        if account not in self.accounts:
+            raise SlurmError(f"slurmrestd: no account {account}")
+        self.accounts[account] = set(users)
 
     def set_state(self, job_id: int, state: str, **changes) -> None:
         spec, user, info = self.jobs[job_id]

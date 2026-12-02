@@ -6,7 +6,10 @@ manages groups, it follows them. Each run:
   "kind", else the slug and the member count) and keeps their gid as the LDAP provider gives it;
 - creates or updates the people in them, uid and gid as the LDAP provider computes them, so they
   match what sssd shows on the node;
-- replaces each project's member list with the group's.
+- replaces each project's member list with the group's;
+- keeps the project's Slurm account (proj-<slug>, under root, so it inherits the classes) with
+  exactly its active members associated: sessions are submitted with that account, and Slurm
+  refuses one it does not know ("Invalid account", the VM's first session, 2026-12-02).
 A group that disappears leaves its project alone: closing a project is a decision (12.16), never a
 side effect of a sync. Tokens decide access anyway; these rows serve e-mails, audit and the admin.
 """
@@ -19,6 +22,7 @@ from typing import Any
 from app.core.logging import get_logger
 from app.core.principal import PROJECT_GROUP_PREFIX
 from app.integrations.authentik.port import Authentik, AuthentikGroup, AuthentikUser
+from app.integrations.slurm.port import Slurm, SlurmError
 from app.repositories.people import PeopleRepository
 from app.repositories.projects import ProjectRepository
 from app.repositories.settings import SettingsRepository
@@ -61,6 +65,7 @@ class SyncResult:
     projects_seen: int = 0
     people: int = 0
     skipped_groups: int = 0
+    slurm_failures: int = 0
 
 
 class MemberSync:
@@ -71,8 +76,10 @@ class MemberSync:
         people: PeopleRepository,
         settings: SettingsRepository,
         numbering: IdNumbering,
+        slurm: Slurm,
     ) -> None:
         self.authentik = authentik
+        self.slurm = slurm
         self.projects = projects
         self.people = people
         self.settings = settings
@@ -119,6 +126,14 @@ class MemberSync:
                 )
                 seen_people.add(user.username)
             await self.projects.replace_members(project_id, person_ids, now)
+            account = f"proj-{slug}"
+            try:
+                await self.slurm.ensure_account(account, slug)
+                await self.slurm.set_account_users(account, {user.username for user in active})
+            except SlurmError as error:
+                # The next run tries again; the database side of the sync stands.
+                log.warning("slurm account not synced", extra={"project": slug, "error": str(error)})
+                result.slurm_failures += 1
         result.people = len(seen_people)
         log.info(
             "members synced",
@@ -127,6 +142,7 @@ class MemberSync:
                 "projects_created": result.projects_created,
                 "people": result.people,
                 "skipped_groups": result.skipped_groups,
+                "slurm_failures": result.slurm_failures,
             },
         )
         return result

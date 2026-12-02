@@ -14,6 +14,7 @@ from app.services.members import IdNumbering, MemberSync
 from app.worker import Task, run_once
 from tests.conftest import bearer
 from tests.fakes.authentik import FakeAuthentik
+from tests.fakes.slurm import FakeSlurm
 
 NUMBERING = IdNumbering(uid_start=10000, gid_start=20000)
 NOW = datetime(2026, 11, 27, 12, 0, tzinfo=UTC)
@@ -24,10 +25,15 @@ CAIO = AuthentikUser(pk=3, username="caio", name="Caio", attributes={"uidNumber"
 GONE = AuthentikUser(pk=4, username="gone", is_active=False)
 
 
-async def sync(db_sessions, authentik):
+async def sync(db_sessions, authentik, slurm=None):
     async with db_sessions() as db:
         result = await MemberSync(
-            authentik, ProjectRepository(db), PeopleRepository(db), SettingsRepository(db), NUMBERING
+            authentik,
+            ProjectRepository(db),
+            PeopleRepository(db),
+            SettingsRepository(db),
+            NUMBERING,
+            slurm or FakeSlurm(),
         ).run(NOW)
         await db.commit()
     return result
@@ -101,6 +107,26 @@ async def test_a_second_run_follows_changes_and_keeps_what_is_not_its_to_change(
     # The group is gone: the project stays (closing is a decision, not a sync's side effect).
     await sync(db_sessions, FakeAuthentik([]))
     assert await rows(db_sessions, "SELECT state FROM projects") == [("active",)]
+
+
+async def test_each_project_gets_its_slurm_account_with_its_active_members(db_sessions):
+    slurm = FakeSlurm()
+    group = AuthentikGroup("exec-proj-painel-vendas", 1, {}, (MARINA, BRUNO, GONE))
+    await sync(db_sessions, FakeAuthentik([group, AuthentikGroup("exec-proj-tese", 2, {}, (CAIO,))]), slurm)
+    assert slurm.accounts == {"proj-painel-vendas": {"marina", "bruno"}, "proj-tese": {"caio"}}
+    # Bruno leaves the group: his association goes with him.
+    await sync(
+        db_sessions, FakeAuthentik([AuthentikGroup("exec-proj-painel-vendas", 1, {}, (MARINA,))]), slurm
+    )
+    assert slurm.accounts["proj-painel-vendas"] == {"marina"}
+
+
+async def test_slurm_refusing_an_account_does_not_undo_the_sync(db_sessions):
+    slurm = FakeSlurm()
+    slurm.refuse_accounts = True
+    result = await sync(db_sessions, FakeAuthentik([AuthentikGroup("exec-proj-tese", 2, {}, (CAIO,))]), slurm)
+    assert (result.projects_created, result.slurm_failures) == (1, 1)
+    assert await rows(db_sessions, "SELECT slug FROM projects") == [("tese",)]
 
 
 async def test_project_detail_for_members_only(client, db_sessions):

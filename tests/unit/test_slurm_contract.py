@@ -157,7 +157,14 @@ NODES = {"/nodes/": {"nodes": [{"name": "exec-node", "cpus": 16, "partitions": [
 
 
 async def test_every_call_and_body_is_in_slurmrestd_s_document():
-    client, calls = recording_client({"/job/submit": {"job_id": 7}, **NODES})
+    client, calls = recording_client(
+        {
+            "/job/submit": {"job_id": 7},
+            **NODES,
+            # One person to remove, so the DELETE is made too.
+            "/associations/": {"associations": [{"account": "proj-painel", "user": "bruno"}]},
+        }
+    )
     await client.submit(JOB, "ana")
     await client.get_job(7, "ana")
     await client.cancel(7, "ana")
@@ -178,9 +185,11 @@ async def test_every_call_and_body_is_in_slurmrestd_s_document():
     await client.classes()
     await client.set_class_cpus("fundo", 8)
     await client.set_class_cpus("fundo", None)
+    await client.ensure_account("proj-painel", "painel")
+    await client.set_account_users("proj-painel", {"ana"})
     await client.close()
     made = {(method, re.sub(r"/(7|s-1|exec-node)$", "/{id}", path)) for method, path, _, _ in calls}
-    assert len(made) == 13, made
+    assert len(made) == 17, made
 
 
 # Every field the client reads (client.py: _job, _usage, reservations, _partition_nodes, classes).
@@ -215,6 +224,7 @@ READS = [
         ],
     ),
     ("GET", "/slurm/v0.0.45/nodes/", ["nodes[].name", "nodes[].cpus", "nodes[].partitions"]),
+    ("GET", "/slurmdb/v0.0.45/associations/", ["associations[].user"]),
     (
         "GET",
         "/slurmdb/v0.0.45/job/1",
