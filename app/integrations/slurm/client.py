@@ -60,9 +60,11 @@ def _job(raw: dict[str, Any]) -> JobInfo:
 
 
 def _usage(raw: dict[str, Any]) -> JobUsage | None:
-    """slurmdbd's job: CPU time over elapsed time, and the largest step's peak memory (the
-    consumed TRES "mem", in bytes). A job still being accounted (no elapsed time or no steps)
-    gives None."""
+    """slurmdbd's job: CPU time over elapsed time, and the largest step's peak memory, in bytes.
+    The peak is under tres.requested.max (Slurm's TRESUsageInMax, sacct's MaxRSS); tres.consumed is
+    TRESUsageOut, the disk writes, with no "mem" at all (measured on the VM, 2026-12-02: every
+    session showed 0 GB). A job still being accounted gives None: no elapsed time, no steps, or
+    neither CPU time nor memory yet (asked right at the end, both read 0 and were kept as real)."""
     time = raw.get("time") or {}
     elapsed = _number(time.get("elapsed")) or 0
     total = time.get("total") or {}
@@ -72,9 +74,11 @@ def _usage(raw: dict[str, Any]) -> JobUsage | None:
         return None
     peak = 0
     for step in steps:
-        for tres in ((step.get("tres") or {}).get("consumed") or {}).get("max") or []:
+        for tres in ((step.get("tres") or {}).get("requested") or {}).get("max") or []:
             if tres.get("type") == "mem":
                 peak = max(peak, _number(tres.get("count")) or 0)
+    if cpu_seconds <= 0 and peak <= 0:
+        return None
     return JobUsage(max_memory_mb=peak // (1024 * 1024), avg_cpus=round(cpu_seconds / elapsed, 2))
 
 

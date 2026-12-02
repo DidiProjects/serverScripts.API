@@ -30,7 +30,7 @@ Padrão para todos:
 | `partition_cpus(partition)` | `GET /slurm/v0.0.45/nodes/` (operador): soma dos `cpus` dos nós da partição |
 | `set_nodes_state(partition, DRAIN / RESUME, reason)` | `POST /slurm/v0.0.45/node/{name}` (operador) com `{"state": [...], "reason": ...}`, para cada nó da partição |
 | `set_qos(id, qos)` | `POST /slurm/v0.0.45/job/{id}` (operador) com `{"qos": ...}` |
-| `job_usage(id)` | `GET /slurmdb/v0.0.45/job/{id}` (operador): `time.total` / `time.elapsed` = núcleos em média; maior `steps[].tres.consumed.max` do tipo `mem` (bytes) = pico de memória; sem `elapsed` ou sem passos, ainda não contabilizado |
+| `job_usage(id)` | `GET /slurmdb/v0.0.45/job/{id}` (operador): `time.total` / `time.elapsed` = núcleos em média; maior `steps[].tres.requested.max` do tipo `mem` (bytes, o `MaxRSS` do `sacct`; `consumed` é a escrita em disco e não traz memória) = pico de memória; sem `elapsed`, sem passos ou com CPU e memória ainda zerados, ainda não contabilizado (a tarefa tenta de novo) |
 | `set_comment(id, comment)` | `POST /slurm/v0.0.45/job/{id}` (operador) com `{"comment": …}`: `exec-idle:<epoch>` no aviso de inatividade, `""` quando a contagem zera (o teste da fila do INFRA faz a mesma chamada) |
 | `classes()` / `set_class_cpus(name, cpus)` | `GET/POST /slurmdb/v0.0.45/qos/` (operador): prioridade e `limits.max.tres.total` de tipo `cpu` (GrpTRES); `-1` tira o limite |
 | `ensure_account(project / client)` | `POST /slurmdb/v0.0.45/accounts/`, `/associations/` |
