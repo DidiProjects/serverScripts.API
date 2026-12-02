@@ -4,7 +4,7 @@ from typing import Literal
 
 from pydantic import AwareDatetime, BaseModel, Field, computed_field, model_validator
 
-Ide = Literal["rstudio", "jupyter", "vscode"]
+Ide = Literal["rstudio", "jupyter", "vscode", "terminal"]
 Runtime = Literal["r", "python", "node"]
 
 # Durations move in quarters of an hour: the portal types hh:mm, and hours keep two exact decimals.

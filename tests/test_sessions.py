@@ -197,3 +197,13 @@ async def test_me_gives_the_form_its_limits_as_durations(client, fakes, project)
     limits = (await client.get("/v1/me", headers=bearer(*ANA))).json()["limits"]
     assert limits["duration"] == [f"PT{limits['hours'][0]}H", f"PT{limits['hours'][1]}H"]
     assert limits["duration_default"].startswith("PT") and limits["cpus_default"] >= limits["cpus"][0]
+
+
+async def test_a_terminal_session_is_asked_like_any_ide(client, fakes, project):
+    hub, _ = fakes
+    created = await client.post("/v1/sessions", json=ask(ide="terminal"), headers=bearer(*ANA))
+    assert created.status_code == 201, created.text
+    assert created.json()["ide"] == "terminal"
+    assert hub.options[("ana", "painel")]["ide"] == "terminal"
+    unknown = await client.post("/v1/sessions", json=ask(ide="emacs"), headers=bearer(*BIA))
+    assert (unknown.status_code, unknown.json()["code"]) == (422, "invalid_request")

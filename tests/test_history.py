@@ -38,7 +38,7 @@ async def test_the_ide_catalog_says_which_can_start(client):
         ("jupyter", True),
         ("rstudio", True),
         ("vscode", True),
-        ("terminal", False),
+        ("terminal", True),
     ]
 
 
