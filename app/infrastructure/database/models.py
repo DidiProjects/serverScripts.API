@@ -103,7 +103,7 @@ class SessionRow(Base):
     ide: Mapped[str]
     cpus: Mapped[int]
     memory_mb: Mapped[int]
-    hours: Mapped[Decimal] = mapped_column(Numeric(4, 1))
+    hours: Mapped[Decimal] = mapped_column(Numeric(5, 2))
     mode: Mapped[str]
     internet: Mapped[bool] = mapped_column(server_default="false")
     state: Mapped[str]

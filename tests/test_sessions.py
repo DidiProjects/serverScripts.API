@@ -158,3 +158,42 @@ async def test_the_project_shows_who_holds_it(client, fakes, project):
     assert lock["until"]
     await client.post(f"/v1/sessions/{session['id']}/end", headers=bearer(*ANA))
     assert (await client.get("/v1/projects/painel", headers=bearer(*BIA))).json()["lock"] is None
+
+
+async def test_duration_comes_in_iso_8601_by_quarters_of_an_hour(client, fakes, project):
+    hub, _ = fakes
+    asked = ask(duration="PT3H15M")
+    del asked["hours"]
+    created = await client.post("/v1/sessions", json=asked, headers=bearer(*ANA))
+    assert created.status_code == 201, created.text
+    assert (created.json()["hours"], created.json()["duration"]) == (3.25, "PT3H15M")
+    assert hub.options[("ana", "painel")]["hours"] == 3.25
+    for wrong in ({"duration": "PT3H20M"}, {"duration": "PT2H", "hours": 2}, {"duration": "três horas"}):
+        body = {k: v for k, v in ask(**wrong).items() if not (k == "hours" and "hours" not in wrong)}
+        refused = await client.post("/v1/sessions", json=body, headers=bearer(*BIA))
+        assert (refused.status_code, refused.json()["code"]) == (422, "invalid_request"), wrong
+
+
+async def test_a_booked_start_without_its_offset_is_refused(client, fakes, project):
+    naive = ask(mode="scheduled", start="2026-12-04T09:00:00")
+    refused = await client.post("/v1/sessions", json=naive, headers=bearer(*ANA))
+    assert (refused.status_code, refused.json()["code"]) == (422, "invalid_request")
+
+
+async def test_availability_takes_a_duration(client, fakes, project):
+    params = {"project": "painel", "cpus": 2}
+    ok = await client.get(
+        "/v1/sessions/availability", params={**params, "duration": "PT1H30M"}, headers=bearer(*ANA)
+    )
+    assert ok.status_code == 200, ok.text
+    for wrong in ({"duration": "PT1H10M"}, {}, {"duration": "PT1H", "hours": 1}):
+        refused = await client.get(
+            "/v1/sessions/availability", params={**params, **wrong}, headers=bearer(*ANA)
+        )
+        assert (refused.status_code, refused.json()["code"]) == (422, "invalid_request"), wrong
+
+
+async def test_me_gives_the_form_its_limits_as_durations(client, fakes, project):
+    limits = (await client.get("/v1/me", headers=bearer(*ANA))).json()["limits"]
+    assert limits["duration"] == [f"PT{limits['hours'][0]}H", f"PT{limits['hours'][1]}H"]
+    assert limits["duration_default"].startswith("PT") and limits["cpus_default"] >= limits["cpus"][0]
