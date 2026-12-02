@@ -1,0 +1,360 @@
+# serverScripts.API: contrato HTTP
+
+Proposta do contrato entre a `scripts-api`, o portal (serverScripts.FRONT) e os serviços externos.
+Na implementação, o OpenAPI gerado pelo FastAPI (`/v1/openapi.json`) passa a ser a fonte da
+verdade, e este documento descreve as regras que o OpenAPI não mostra.
+
+Convenções:
+- Prefixo `/v1`. Datas em ISO 8601 com fuso. Tamanhos em bytes; memória em MB.
+- Autenticação: `Authorization: Bearer <token do authentik>` (pessoas e serviços).
+- Listas paginadas: `?cursor=&limit=` (padrão 50, máximo 200); resposta
+  `{ "items": [...], "next_cursor": "..." | null }`.
+- Projeto inexistente **ou** de que a pessoa não é membro: `404` (não confirmar existência).
+- Erros em `application/problem+json`, com `code` estável (seção 7).
+
+---
+
+## 1. Pessoa
+
+### `GET /v1/me`
+
+```json
+{
+  "username": "marina",
+  "display_name": "Marina",
+  "is_admin": false,
+  "projects": [
+    { "slug": "painel-vendas", "name": "Painel de vendas regional", "kind": "team", "members": 4 }
+  ],
+  "limits": {
+    "cpus": [1, 8], "memory_mb_per_cpu": 2457, "hours": [1, 12],
+    "concurrent_sessions": 2, "weekly_scheduled_hours": 40, "booked_this_week_hours": 6
+  },
+  "fair_share": { "level": "below_average" }
+}
+```
+
+`projects` são os grupos `exec-proj-<slug>` do token que existem como projeto ativo. Em `limits`,
+`booked_this_week_hours` e `fair_share` entram com as sessões (fase 3); até lá não vêm.
+
+---
+
+## 2. Projetos e arquivos
+
+### `GET /v1/projects/{slug}`
+
+Só membros (`404` para os outros). `lock` é a sessão que segura o projeto agora (aberta, na fila,
+preparando ou marcada para este momento), com quem (`username` e o nome em `by`), o estado e até
+quando; `null` sem nenhuma.
+
+```json
+{
+  "slug": "painel-vendas",
+  "name": "Painel de vendas regional",
+  "kind": "team",
+  "members": [{ "username": "bruno", "display_name": "Bruno" }],
+  "disk": { "used": 1932735283, "quota": 21474836480 },
+  "last_used_at": "2026-11-24T10:12:00-03:00",
+  "expires_at": "2026-12-24T10:12:00-03:00",
+  "class": "normal",
+  "lock": { "session_id": "…", "username": "bruno", "by": "Bruno", "state": "ready", "until": "2026-11-24T16:00:00-03:00" }
+}
+```
+
+### `DELETE /v1/projects/{slug}`
+
+Encerra o projeto (qualquer membro). Corpo obrigatório `{ "confirm": "<slug>" }` (outro valor:
+`422`). Recusa com `409 project_in_use` se houver sessão aberta, na fila ou agendada. Destrói a
+chave no OpenBao e depois os arquivos (sem a chave, o que sobrar já é ilegível). `202` com
+`{ "slug", "state" }`: `closed` quando tudo terminou, `closing` quando um passo falhou e a tarefa
+`close_projects` do worker termina depois. No fim, evento `project.closed` e e-mail
+`project_closed` para os membros. Um projeto em `closing` some das rotas de membro.
+
+### `GET /v1/projects/{slug}/files?path=dados`
+
+```json
+{
+  "path": "dados",
+  "items": [
+    { "name": "vendas_2025.csv", "type": "file", "size": 432013312, "modified_at": "…", "modified_by": "marina" },
+    { "name": "brutos", "type": "dir", "modified_at": "…", "modified_by": "marina" }
+  ]
+}
+```
+
+Não há rota que devolva o conteúdo de um arquivo.
+
+### Operações de arquivo
+
+| Método e rota | Corpo | Observações |
+|---|---|---|
+| `POST /v1/projects/{slug}/files/folders` | `{ "path": "dados/brutos" }` | cria pasta |
+| `POST /v1/projects/{slug}/files/rename` | `{ "path": "dados/a.csv", "new_name": "b.csv" }` | `409 project_in_use` se outra pessoa estiver em sessão |
+| `POST /v1/projects/{slug}/files/move` | `{ "paths": ["dados/a.csv"], "to": "dados/brutos" }` | idem |
+| `POST /v1/projects/{slug}/files/delete` | `{ "paths": ["dados/a.csv"] }` | idem; pastas apagam o conteúdo |
+
+### Envio (tus 1.0)
+
+| Rota | Uso |
+|---|---|
+| `OPTIONS /v1/projects/{slug}/uploads` | capacidades (`creation`, `termination`, `checksum`) |
+| `POST /v1/projects/{slug}/uploads` | cria o envio. `Upload-Length` e `Upload-Metadata: path <base64>`. Cota checada aqui (`413 quota_exceeded`) |
+| `HEAD /v1/projects/{slug}/uploads/{id}` | quanto já chegou (retomada) |
+| `PATCH /v1/projects/{slug}/uploads/{id}` | envia uma parte (`Upload-Offset`, até 16 MB por parte) |
+| `DELETE /v1/projects/{slug}/uploads/{id}` | desiste |
+
+O destino (`path`) vai ao `storage-gateway`, que o guarda junto do envio dentro do projeto: o banco
+da API só tem quem, onde, o tamanho e o hash do caminho. A cota conta também os envios em andamento.
+Só quem começou o envio o continua (`404` para os outros). Parte fora do offset: `409 offset_mismatch`;
+destino ocupado: `409 already_exists` já na criação. Extensões: `creation`, `termination`.
+
+As partes são gravadas pelo `storage-gateway` como o uid da pessoa, num arquivo temporário dentro
+do projeto, e movidas ao destino no fim, depois de conferir o `sha256`. Evento `upload.completed`.
+
+---
+
+## 3. Pacotes e repositórios
+
+| Rota | Uso |
+|---|---|
+| `GET /v1/package-defaults` | lista padrão de cada IDE (definida pelo admin) |
+| `GET /v1/projects/{slug}/packages` | lista do projeto por runtime (`r`, `python`, `node`), ou o padrão se não houver |
+| `PUT /v1/projects/{slug}/packages/{runtime}` | substitui a lista do projeto (`{ "packages": ["data.table", "fable"] }`; versão fixa só em `python` (`six==1.17.0`) e `node` (`left-pad@1.3.0`)) |
+| `GET /v1/projects/{slug}/repos` | repositórios vinculados: `id`, `url`, `mode`, quem vinculou, quando |
+| `POST /v1/projects/{slug}/repos` | vincula (`{ "url": "https://github.com/org/repo", "mode": "read" \| "read_write" }`, qualquer membro, só GitHub); o `git-gateway` confere o acesso antes de gravar: `422 repo_unreachable` quando o app da plataforma não alcança o repositório, `409 already_exists` se já vinculado |
+| `DELETE /v1/projects/{slug}/repos/{id}` | desvincula (o `git-gateway` apaga o espelho); `204` |
+
+---
+
+## 4. Sessões
+
+### `GET /v1/sessions/availability`
+
+`?project=painel-vendas&cpus=4&hours=4&from=2026-11-25&days=7`
+
+```json
+{
+  "asap": { "expected_start": "2026-11-24T14:00:00-03:00", "reason": "reservation" },
+  "windows": [
+    { "start": "2026-11-24T14:00:00-03:00", "end": "2026-11-24T20:00:00-03:00" },
+    { "start": "2026-11-25T08:00:00-03:00", "end": "2026-11-25T23:30:00-03:00" }
+  ],
+  "slot_minutes": 30
+}
+```
+
+`windows` traz as faixas em que **um início** é possível (a sessão inteira cabe a partir dele):
+inícios de `start` até `end` exclusivo, de `slot_minutes` em `slot_minutes`; nunca antes da
+antecedência mínima nem depois da máxima (`schedule.lead_minutes`). Conta reservas do Slurm (outras
+sessões marcadas, serviços, a janela da IA), jobs em execução até o fim deles, a folga sempre livre
+(`schedule.reserve_slack`) e a tranca do projeto.
+`asap` é a previsão para "assim que possível": agora, se os núcleos estão livres pela duração inteira
+deixando `schedule.asap_slack`; senão o primeiro bloco em que estão. `reason`: `free`, `reservation`,
+`busy` (jobs em execução) ou `locked` (outra sessão do projeto); `expected_start: null` quando não
+cabe na janela consultada. Limites: `session.cpus`, `session.hours`, `days` de 1 a 14
+(`422 limit_exceeded`); Slurm fora: `503 platform_unavailable`.
+
+### `POST /v1/sessions`
+
+```json
+{
+  "project": "painel-vendas",
+  "ide": "rstudio",
+  "cpus": 4,
+  "hours": 4,
+  "mode": "scheduled",
+  "start": "2026-11-25T08:00:00-03:00",
+  "packages": { "r": ["data.table", "fable", "ggplot2"] }
+}
+```
+
+- Não há campo de memória: cada núcleo traz `limits.memory_mb_per_cpu` (plano, decisão 12.22), e a
+  resposta mostra o total em `memory_mb`.
+- `mode`: `scheduled` (exige `start`, garantido) ou `asap`. Com `scheduled`, `start` tem fuso, cai num
+  bloco de `schedule.slot_minutes` e respeita `schedule.lead_minutes` (senão `422 invalid_request`).
+  Sob o lock global de agendamento, a API confere o período de novo, grava a sessão (`scheduled`) e
+  reserva os núcleos no Slurm só para a pessoa; período tomado ou Slurm recusando: `409 slot_taken`,
+  sem nada gravado; outra sessão do projeto no período: `409 project_locked`. `POST
+  /v1/sessions/{id}/end` numa sessão marcada cancela: apaga a reserva primeiro (`503` se o Slurm
+  não responde, e a sessão continua marcada).
+  Horas marcadas por pessoa na semana (segunda a domingo, UTC) além de
+  `schedule.weekly_hours_per_person`: `422 weekly_hours_exceeded` com `limit` e `booked`. Trinta minutos
+  antes do início, a tarefa `start_scheduled` do worker submete a preparação (se há pacotes) ou já o
+  job do IDE, com `reservation` nos `user_options` do hub: o job espera a reserva na fila e começa na hora.
+- `packages`: opcional, por runtime; o que não vier usa a lista do projeto (ou a padrão). Com algum pacote,
+  a sessão começa em `preparing`: o job de preparação roda antes, e o IDE só sobe depois dele. Falha em
+  pacote não impede a sessão: ela segue com `preparation.failed` (`[{runtime, package, reason}]`).
+  Nomes inválidos (ou que um instalador leria como opção) respondem `422` com `packages`.
+- Não há campo de internet: vem do projeto (`internet_access`, só o admin muda; plano, decisão
+  12.24). A resposta mostra `internet`, e o portal avisa antes de abrir uma sessão com internet.
+  Pacotes funcionam sempre, pelos espelhos internos.
+- Por enquanto só `asap` (`scheduled` responde `422 invalid_request` até a fase 4). Ler uma sessão
+  (`GET /v1/sessions/{id}`) a atualiza pelo hub e pelo Slurm até o worker reconciliar em segundo
+  plano (3.4). `503 platform_unavailable` se o hub não aceitar; a sessão termina como `failed` e a
+  tranca fica livre.
+- `201` com a sessão. Erros: `409 slot_taken`, `409 project_locked`, `422 limit_exceeded`,
+  `422 weekly_hours_exceeded`, `422 too_many_sessions`.
+
+### Sessão (resposta)
+
+```json
+{
+  "id": "4b0c…",
+  "project": { "slug": "painel-vendas", "name": "Painel de vendas regional" },
+  "owner": "marina",
+  "ide": "rstudio",
+  "cpus": 4, "memory_mb": 9828, "hours": 4,
+  "internet": false,
+  "mode": "asap",
+  "state": "queued",
+  "queue": { "position": 2, "expected_start": "…", "reason": "resources" },
+  "preparation": { "state": "done", "installed": 23, "failed": [] },
+  "starts_at": null,
+  "ends_at": null,
+  "open_url": null,
+  "idle": null
+}
+```
+
+Com `state = ready`: `open_url` (link do JupyterHub para "Voltar ao IDE"), `ends_at` e
+`idle: { "minutes": 12, "warn_at": 20, "end_at": 30 }` quando houver contagem.
+
+### Demais rotas
+
+| Rota | Uso |
+|---|---|
+| `GET /v1/sessions?state=active` | minhas sessões (ativas, na fila, agendadas) |
+| `GET /v1/sessions?state=past` | histórico, com `usage: { "max_memory_mb": 2150, "avg_cpus": 1.6 }` (do `slurmdbd`, minutos depois do fim) e `oversized: true` quando pediu mais de 1 núcleo e usou menos de um quarto tanto dos núcleos (média) quanto da memória (pico) |
+| `GET /v1/sessions/{id}` | detalhe |
+| `GET /v1/sessions/{id}/progress` | SSE do progresso de subida (repasse do JupyterHub) |
+| `POST /v1/sessions/{id}/extend` | `{ "hours": 1 }`, em passos de `session.extend_step_hours`, só com a sessão aberta (`starting`, `ready`). `409 cannot_extend` com `reason`: `taken` (outra sessão do projeto ou reserva precisa do tempo ou dos núcleos), `not_open`, `scheduled` (sessão marcada termina no horário marcado). `422 limit_exceeded` acima de `session.hours.max` no total |
+| `POST /v1/sessions/{id}/end` | encerra a própria sessão (`403` se for de outra pessoa) |
+| `POST /v1/sessions/{id}/cancel` | desiste de uma sessão agendada ou na fila |
+| `POST /v1/sessions/{id}/resize` | `{ "cpus": 2 }`, só em `preparing` ou `queued`: troca o número de núcleos (ex.: "pedir 2 núcleos para começar antes"); o job continua no seu lugar da fila e a memória acompanha |
+| `GET /v1/sessions/{id}/preparation-log` | log da preparação de pacotes (só nomes de pacotes e mensagens do instalador, sem dados) |
+
+---
+
+## 5. Serviços externos
+
+| Rota | Uso |
+|---|---|
+| `GET /v1/reservations` | reservas ativas do próprio serviço (token de *client credentials*; serviço cadastrado e ativo, senão `403`) |
+| `POST /v1/reservations` | `{ "start", "end", "cpus" }` (a memória vem com os núcleos), início e fim em blocos de 30 min com a antecedência de `schedule.lead_minutes`, até 24 h. Valida núcleos (`max_reservation_cpus` do serviço, senão o máximo de sessão: `422 limit_exceeded`), horas da semana (`weekly_hours`: `422 quota_exceeded`) e núcleos livres com a folga de agendamento, contra reservas, jobs e a janela da IA (`409 reservation_conflict`). Reserva no Slurm para a conta do serviço (`accounts`), sob a mesma trava do agendamento; some dos períodos livres de todos |
+| `DELETE /v1/reservations/{id}` | cancela (apaga a reserva no Slurm); `204` |
+| `POST /v1/llm/batches` | `{ "items": [{ "id": "…", "prompt": "…" }], "max_ai_minutes": 30, "callback_url": "…" }`: até 5000 itens com ids únicos; `max_ai_minutes` até o `llm_minutes_per_batch` do serviço (padrão 60: `422 limit_exceeded`). Vira um job na partição `llm`, classe `fundo`, na conta do serviço, como o usuário de IA da plataforma (`LLM_SLURM_USER`); `201` com o lote em `queued` |
+| `GET /v1/llm/batches/{id}` | `state` (`queued`, `running`, `preempted`, `done`, `timed_out`, `cancelled`, `failed`), `items_done`, `ai_seconds_used` (somado entre as execuções), `preemptions`; só o próprio serviço (outro: `404`) |
+| `GET /v1/llm/batches/{id}/results` | `{ "items": [{ "id", "response" }] }`, as respostas que já existem (mesmo com o lote rodando) |
+
+Webhooks opcionais para serviços: `batch.finished` (para o `callback_url` do lote, ou o do serviço)
+e `reservation.started` (para o do serviço), só `https`. Corpo `{ "id", "event", "at", "data" }`,
+cabeçalhos `X-Event` e `X-Signature: sha256=<HMAC-SHA256 do corpo cru>` com o segredo do serviço,
+que o admin recebe uma vez ao cadastrá-lo (`callback_secret`) e o OpenBao guarda
+(`kv/clients/<id>`). Sem resposta 2xx, nova tentativa em 1, 2, 4… min (até 1 h), no máximo 8;
+sem seguir redirecionamento.
+
+---
+
+## 6. Eventos ao vivo (SSE)
+
+`GET /v1/events` (pessoas e admin). Formato:
+
+```
+id: 18342
+event: session.queued
+data: {"session_id":"4b0c…","project":"painel-vendas","position":2,"expected_start":"…"}
+```
+
+Uma conexão nova começa do evento mais recente (não recebe o passado). Ao reconectar com o cabeçalho
+`Last-Event-ID`, recebe o que perdeu nos últimos 5 minutos, em ordem. A cada 25 s sem evento chega
+um comentário `: heartbeat`, para o Pangolin e o Caddy não fecharem a conexão. Cada evento tem um
+público (`{"project": slug}`, `{"person": username}` ou `{"admin": true}`) e só chega a quem
+pertence a ele.
+
+| Evento | Quem recebe | Dados |
+|---|---|---|
+| `session.preparing` | membros do projeto | `installed`, `total` |
+| `session.queued` | membros do projeto | `position`, `expected_start`, `reason` |
+| `session.estimate_changed` | membros do projeto | `expected_start`, `previous`, `earlier: bool` |
+| `session.starting`, `session.ready` | membros do projeto | `open_url` (só para a dona) |
+| `session.ending` | dona | `minutes_left` (30 ou 5) |
+| `session.idle_warning` | dona | `end_at` |
+| `session.ended` | membros do projeto | `reason` |
+| `project.locked`, `project.unlocked` | membros do projeto | `by`, `until` |
+| `upload.completed` | membros do projeto | `path`, `size` |
+| `project.closed` | membros do projeto | — |
+| `reservation.started`, `reservation.ended` | todos | `cpus`, `until` (sem dizer de quem) |
+| `admin.queue_changed`, `admin.egress_alert` | admin | metadados |
+
+---
+
+## 7. Códigos de erro
+
+| `code` | Status | Quando |
+|---|---|---|
+| `not_found` | 404 | recurso inexistente ou projeto de que a pessoa não é membro |
+| `forbidden` | 403 | ação sobre sessão de outra pessoa; rota de admin sem papel ou sem MFA |
+| `project_locked` | 409 | já há sessão no projeto no período pedido |
+| `project_in_use` | 409 | renomear, mover, apagar ou encerrar projeto durante sessão de outra pessoa |
+| `slot_taken` | 409 | o período deixou de estar livre entre a consulta e a confirmação |
+| `cannot_extend` | 409 | mais tempo colide com reserva ou agendamento |
+| `reservation_conflict` | 409 | reserva de serviço colide |
+| `repo_unreachable` | 422 | o app da plataforma no GitHub não alcança o repositório |
+| `limit_exceeded` | 422 | núcleos ou duração fora dos limites |
+| `weekly_hours_exceeded` | 422 | passaria das horas agendadas na semana |
+| `too_many_sessions` | 422 | passaria do limite de sessões simultâneas |
+| `quota_exceeded` | 413 / 422 | cota de disco do projeto ou cota do serviço |
+| `invalid_path` | 422 | nome ou caminho inválido |
+| `server_paused` | 503 | admin pausou novas sessões; a sessão fica na fila |
+| `already_exists` | 409 | já há arquivo ou pasta com esse nome no destino |
+| `unauthorized` | 401 | sem token ou token inválido |
+| `invalid_request` | 422 | corpo ou parâmetro fora do esquema; `fields` diz onde e o tipo do erro, nunca o valor enviado |
+| `method_not_allowed`, `payload_too_large` | 405, 413 | |
+| `internal_error` | 500 | falha inesperada: só o `request_id`, para cruzar com o log |
+
+Todo corpo de erro traz `request_id`.
+
+---
+
+## 8. Admin (`/v1/admin`, só metadados)
+
+Exige o grupo de admin **e** MFA no token. Nenhuma resposta traz nome, caminho ou conteúdo de
+arquivo.
+
+| Rota | Uso |
+|---|---|
+| `GET /admin/server` | `paused`, núcleos do nó e em uso, uso por classe (`by_class`: núcleos e jobs), reservas de hoje, sessões por estado |
+| `POST /admin/server/pause`, `/resume` | pausar ou liberar: pausado, os nós de `ide` e `ide-net` ficam em `DRAIN` (sessões abertas seguem, nada novo começa) e `POST /v1/sessions` responde `503 server_paused`; `admin_settings.server.paused`; auditado |
+| `GET /admin/queue` | fila completa: sessões vivas (pessoa, projeto, classe do job, IDE, recursos, estado, previsão, fim, job) e reservas futuras; lotes entram na fase 8 |
+| `POST /admin/sessions/{id}/end` | encerra qualquer sessão |
+| `POST /admin/sessions/{id}/extend` | `{ "hours": n }`: mais tempo, sem o teto de horas da pessoa; colisão com reserva ou com outra sessão do projeto continua `409 cannot_extend` |
+| `POST /admin/jobs/{id}/class` | `{ "job_class": "alta" \| "normal" \| "fundo" }`: QoS do job no Slurm (operador); auditado |
+| `GET/PUT /admin/settings` | as chaves editáveis de `admin_settings` (limites, inatividade, antecedência, folga, retenção, alerta de saída, `llm.window`); `PUT` parcial, conferido inteiro (mínimo ≤ padrão ≤ máximo, aviso antes do fim, antecedência ≥ um bloco); erro em `fields` por chave, sem ecoar o valor; auditado. `server.paused` e memória por núcleo não se editam aqui |
+| `GET/PUT /admin/classes` | `alta`, `normal`, `fundo`: prioridade e `max_cpus` (GrpTRES de CPU da QoS no Slurm; `null` = sem limite). `PUT { "limits": { "fundo": 4 } }`; auditado |
+| `GET /admin/projects` | projetos ativos: nome, tipo, membros, espaço usado, cota, classe e data de volta, internet, último uso, expiração, armazenamento pronto |
+| `PUT /admin/projects/{slug}` | parcial: `quota_bytes` (vai primeiro ao `storage-gateway`; recusada lá, nada muda: `503`), `project_class` `alta` com `class_until` futuro (ou `normal`, que limpa a data), `expires_at` futuro (estender retenção), `internet_access` (plano, decisão 12.24; vale na próxima sessão); auditado |
+| `DELETE /admin/projects/{slug}` | `{ "confirm": "<slug>" }`: encerra o projeto como em `DELETE /v1/projects/{slug}`, com motivo `admin` |
+| `PUT /admin/package-defaults/{runtime}` | `{ "packages": [...] }`: a lista padrão (`r`, `python`, `node`) de todo projeto sem lista própria; nomes validados como nas listas do projeto; auditada pela contagem (nomes como `data.table` parecem arquivo para a auditoria). A leitura é `GET /v1/package-defaults` |
+| `GET /admin/images` | as imagens dos IDEs que a plataforma roda (`IDE_IMAGES`, definido pelo Compose do INFRA com as mesmas tags) |
+| `GET /admin/clients`, `POST /admin/clients`, `PUT /admin/clients/{id}` | serviços externos: cadastro (`authentik_client_id`, nome, `slurm_account`), classe (`normal`, `fundo`), `weekly_hours`, `max_reservation_cpus`, `state` (`active`, `suspended`); auditado |
+| `GET /admin/llm/batches` | lotes de IA, mais recentes primeiro: serviço, estado, itens, tempo de IA, interrupções (nunca itens nem respostas) |
+| `POST /admin/llm/batches/{id}/cancel` | cancela o job e encerra o lote como `cancelled`, com as respostas que já tem; auditado |
+| `GET /admin/audit` | auditoria, mais recente primeiro (`action`, `project`, `before` = id para paginar, `limit` ≤ 500); alvos de arquivo como hash e tamanho |
+| `GET /admin/egress/events` | saídas e bloqueios, mais recente primeiro (`session_id`, `decision`, `before`, `limit`): sessão, projeto, pessoa, origem, destino, método, bytes, `changes` (arquivos de um push, contagem), commits, motivo do bloqueio. Acima de `egress.alert_bytes_per_day` enviados por uma sessão num dia (UTC), um alerta só: evento `admin.egress_alert` e auditoria `egress.alert` |
+
+---
+
+## 9. Rotas internas
+
+Assinatura errada ou ausente: `401`, antes de ler o corpo. `/internal/slurm/events` responde `202`
+`{"known": true | false}`: o evento só adianta; a sessão é atualizada pelo hub e pelo Slurm, e a
+reconciliação do worker (a cada 10 s) chega ao mesmo estado sem ele.
+
+Só na rede interna do Compose, com `X-Internal-Signature: sha256=<hex>` (HMAC-SHA256 do corpo
+cru, chave `internal_hmac.key` em hexadecimal).
+
+| Rota | Quem chama | Corpo |
+|---|---|---|
+| `POST /internal/slurm/events` | `PrologSlurmctld` / `EpilogSlurmctld` | `{ "job_id", "event": "start" \| "end", "state", "exit_code" }`. No `start`, `state` = `"RUNNING"` e `exit_code` = `null`; no `end`, `state` = `null` (o Slurm não dá o estado final ao `EpilogSlurmctld`: vem da reconciliação) e `exit_code` = `"<saída>:<sinal>"` |
+| `POST /internal/projects/{slug}/key` | prólogo do nó (`project-key.py`) | `{ "job_id" }` → `{ "key" }`, só para um job vivo (sessão ou preparação) daquele projeto; se a API ainda não sabe o job da sessão, confere no hub. Senão `404`. Cada entrega fica na auditoria (`project.key_released`), sem a chave |
+| `POST /internal/egress/events` | `egress-log` (registros do `pkg-proxy` e do `egress-proxy`), `git-gateway` | `{ "events": [ { "at", "job_id", "source": "pkg" \| "proxy" \| "git", "destination", "method", "bytes_out", "bytes_in", "decision": "allowed" \| "blocked", "block_reason" } ] }`, até 500 por lote. `at` em ISO 8601 (UTC); `destination` é domínio ou origem pública, nunca caminho; `job_id` é o job do Slurm da sessão (a API acha a sessão por `slurm_job_id`) ou `null` quando a origem não distingue sessões (espelhos) ou a credencial foi recusada; `block_reason`: `method` (tentativa de publicar), `denied`, `auth` (token recusado). O `git-gateway` manda também `files` e `commits` do push. Um lote sem resposta 2xx volta inteiro na rodada seguinte, então a API grava o lote todo ou nada e só responde 2xx depois de gravar |

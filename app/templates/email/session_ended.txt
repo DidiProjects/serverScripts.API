@@ -1,0 +1,4 @@
+Sua sessão em $project terminou
+
+Sua sessão no projeto $project terminou: $reason.
+Seus arquivos continuam no projeto.
