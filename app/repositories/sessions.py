@@ -82,15 +82,23 @@ class SessionRepository:
         return row.tuples().first()
 
     async def for_projects(
-        self, project_slugs: frozenset[str], live: bool
+        self,
+        project_slugs: frozenset[str],
+        live: bool,
+        since: datetime | None = None,
+        until: datetime | None = None,
     ) -> list[tuple[SessionRow, ProjectRow, PersonRow]]:
         states = [s.value for s in LIVE]
-        condition = SessionRow.state.in_(states) if live else SessionRow.state.not_in(states)
+        conditions = [SessionRow.state.in_(states) if live else SessionRow.state.not_in(states)]
+        if since is not None:
+            conditions.append(SessionRow.created_at >= since)
+        if until is not None:
+            conditions.append(SessionRow.created_at < until)
         rows = await self.db.execute(
             select(SessionRow, ProjectRow, PersonRow)
             .join(ProjectRow, ProjectRow.id == SessionRow.project_id)
             .join(PersonRow, PersonRow.id == SessionRow.person_id)
-            .where(ProjectRow.slug.in_(project_slugs), condition)
+            .where(ProjectRow.slug.in_(project_slugs), *conditions)
             .order_by(SessionRow.created_at.desc())
             .limit(200)
         )
