@@ -12,7 +12,7 @@ alembic==1.19.1
 greenlet==3.5.5
 
 # authentik tokens (JWKS) and the Slurm JWT
-PyJWT[crypto]==2.13.0
+PyJWT[crypto]==2.15.1
 cryptography==50.0.0
 
 httpx==0.28.1
