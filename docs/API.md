@@ -27,7 +27,8 @@ Convenções:
     { "slug": "painel-vendas", "name": "Painel de vendas regional", "kind": "team", "members": 4 }
   ],
   "limits": {
-    "cpus": [1, 8], "memory_mb_per_cpu": 2457, "hours": [1, 12],
+    "cpus": [1, 8], "cpus_default": 2, "memory_mb_per_cpu": 2457, "hours": [1, 12],
+    "duration": ["PT1H", "PT12H"], "duration_default": "PT4H",
     "concurrent_sessions": 2, "weekly_scheduled_hours": 40, "booked_this_week_hours": 6
   },
   "fair_share": { "level": "below_average" }
@@ -128,9 +129,14 @@ do projeto, e movidas ao destino no fim, depois de conferir o `sha256`. Evento `
 
 ## 4. Sessões
 
+**Durações e horários.** A duração vai em ISO 8601 (`duration`: `PT30M`, `PT3H30M`), em passos de
+15 minutos; `hours` (número) ainda é aceito por uma versão, nunca junto com `duration`
+(`422 invalid_request`). Horários vão em RFC 3339 **com fuso** (`2026-11-25T08:00:00-03:00`); sem
+fuso, `422 invalid_request`. As respostas trazem `duration` e `hours` e horários em UTC.
+
 ### `GET /v1/sessions/availability`
 
-`?project=painel-vendas&cpus=4&hours=4&from=2026-11-25&days=7`
+`?project=painel-vendas&cpus=4&duration=PT4H&from=2026-11-25&days=7`
 
 ```json
 {
@@ -161,7 +167,7 @@ cabe na janela consultada. Limites: `session.cpus`, `session.hours`, `days` de 1
   "project": "painel-vendas",
   "ide": "rstudio",
   "cpus": 4,
-  "hours": 4,
+  "duration": "PT3H30M",
   "mode": "scheduled",
   "start": "2026-11-25T08:00:00-03:00",
   "packages": { "r": ["data.table", "fable", "ggplot2"] }
@@ -203,7 +209,7 @@ cabe na janela consultada. Limites: `session.cpus`, `session.hours`, `days` de 1
   "project": { "slug": "painel-vendas", "name": "Painel de vendas regional" },
   "owner": "marina",
   "ide": "rstudio",
-  "cpus": 4, "memory_mb": 9828, "hours": 4,
+  "cpus": 4, "memory_mb": 9828, "hours": 3.5, "duration": "PT3H30M",
   "internet": false,
   "mode": "asap",
   "state": "queued",

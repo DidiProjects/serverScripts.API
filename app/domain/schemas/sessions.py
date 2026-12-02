@@ -1,25 +1,54 @@
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, Field, computed_field, model_validator
 
 Ide = Literal["rstudio", "jupyter", "vscode"]
 Runtime = Literal["r", "python", "node"]
 
+# Durations move in quarters of an hour: the portal types hh:mm, and hours keep two exact decimals.
+DURATION_STEP = timedelta(minutes=15)
+MAX_DURATION = timedelta(hours=48)
 
-class SessionRequest(BaseModel):
+
+def hours_of(duration: timedelta) -> float:
+    if duration <= timedelta(0) or duration > MAX_DURATION:
+        raise ValueError("duration must be more than 0 and at most 48 hours")
+    if duration % DURATION_STEP:
+        raise ValueError("duration must be a multiple of 15 minutes")
+    return duration / timedelta(hours=1)
+
+
+class _Duration(BaseModel):
+    """How long: `duration` in ISO 8601 (PT3H30M), or `hours` as a number, which the portal sent
+    before and which stays for one version (docs/plano/UX-SERVIDOR.md in INFRA, 3.1). Exactly
+    one; `hours` holds the value either way."""
+
+    duration: timedelta | None = None
+    hours: float | None = Field(default=None, gt=0, le=48)
+
+    @model_validator(mode="after")
+    def one_of(self):
+        if (self.duration is None) == (self.hours is None):
+            raise ValueError("send duration (ISO 8601) or hours, not both")
+        if self.duration is not None:
+            self.hours = hours_of(self.duration)
+        return self
+
+
+class SessionRequest(_Duration):
     project: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{1,62}$")
     ide: Ide
     cpus: int = Field(gt=0, le=256)
-    hours: float = Field(gt=0, le=48)
     mode: Literal["asap", "scheduled"] = "asap"
-    start: datetime | None = None
+    # RFC 3339 with its offset: a time without one would be read in the server's zone.
+    start: AwareDatetime | None = None
     packages: dict[Runtime, list[str]] | None = None
 
 
-class ExtendRequest(BaseModel):
-    hours: float = Field(gt=0, le=48)
+class ExtendRequest(_Duration):
+    pass
 
 
 class ResizeRequest(BaseModel):
@@ -80,6 +109,12 @@ class Session(BaseModel):
     idle: Idle | None = None
     usage: Usage | None = None
     oversized: bool | None = None
+
+    @computed_field
+    @property
+    def duration(self) -> timedelta:
+        """The same as `hours`, in ISO 8601 (PT3H30M)."""
+        return timedelta(hours=self.hours)
 
 
 class SessionList(BaseModel):

@@ -7,6 +7,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
+from app.domain.schemas.sessions import ExtendRequest
+
 JobClass = Literal["alta", "normal", "fundo"]
 
 
@@ -51,8 +53,8 @@ class AdminQueue(BaseModel):
     reservations: list[Hold]
 
 
-class AdminExtend(BaseModel):
-    hours: float = Field(gt=0, le=48)
+class AdminExtend(ExtendRequest):
+    """`duration` (ISO 8601) or `hours`, as a person's extend."""
 
 
 class ClassChange(BaseModel):

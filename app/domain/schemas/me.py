@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 from pydantic import BaseModel
 
 
@@ -10,8 +12,12 @@ class ProjectSummary(BaseModel):
 
 class Limits(BaseModel):
     cpus: tuple[int, int]
+    cpus_default: int
     memory_mb_per_cpu: int
     hours: tuple[int, int]
+    # The same limits as ISO 8601 durations, which the portal's hh:mm field uses; steps of 15 min.
+    duration: tuple[timedelta, timedelta]
+    duration_default: timedelta
     concurrent_sessions: int
     weekly_scheduled_hours: int
 
