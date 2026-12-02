@@ -16,10 +16,15 @@ def slurmdb_job(elapsed, cpu_seconds, step_peaks):
             {
                 "job_id": 77,
                 "time": {"elapsed": elapsed, "total": {"seconds": cpu_seconds, "microseconds": 500000}},
+                # As slurmrestd 26.05 gives it: the usage under "requested" (TRESUsageIn), the disk
+                # writes under "consumed" (TRESUsageOut), which has no memory.
                 "steps": [
                     {
                         "tres": {
-                            "consumed": {"max": [{"type": "cpu", "count": 1}, {"type": "mem", "count": peak}]}
+                            "requested": {
+                                "max": [{"type": "cpu", "count": 88109}, {"type": "mem", "count": peak}]
+                            },
+                            "consumed": {"max": [{"type": "fs", "name": "disk", "count": 328974022}]},
                         }
                     }
                     for peak in step_peaks
@@ -50,8 +55,28 @@ async def test_usage_comes_from_accounting_as_the_operator():
     assert request.headers["X-SLURM-USER-NAME"] == "scripts-api"
 
 
+async def test_the_vm_s_session_3_reads_as_sacct_shows_it():
+    # sacct on the VM: Elapsed 00:08:01, TotalCPU 01:27.020, MaxRSS 1970692K.
+    usage, _ = await ask(slurmdb_job(481, 87, [2017988608]))
+    assert usage == JobUsage(max_memory_mb=1924, avg_cpus=0.18)
+
+
 @pytest.mark.parametrize(
-    "body", [slurmdb_job(0, 0, [GIB]), slurmdb_job(60, 10, []), {"jobs": [], "errors": []}]
+    "body",
+    [
+        slurmdb_job(0, 0, [GIB]),
+        slurmdb_job(60, 10, []),
+        {"jobs": [], "errors": []},
+        # Asked as the job ends: elapsed time and a step, but no CPU time nor memory accounted yet.
+        {
+            "jobs": [
+                {
+                    "time": {"elapsed": 300, "total": {"seconds": 0, "microseconds": 0}},
+                    "steps": [{"tres": {}}],
+                }
+            ]
+        },
+    ],
 )
 async def test_a_job_not_accounted_yet_has_no_usage(body):
     assert (await ask(body))[0] is None

@@ -232,8 +232,8 @@ READS = [
             "jobs[].time.elapsed",
             "jobs[].time.total.seconds",
             "jobs[].time.total.microseconds",
-            "jobs[].steps[].tres.consumed.max[].type",
-            "jobs[].steps[].tres.consumed.max[].count",
+            "jobs[].steps[].tres.requested.max[].type",
+            "jobs[].steps[].tres.requested.max[].count",
         ],
     ),
     (
