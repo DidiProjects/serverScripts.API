@@ -9,6 +9,7 @@ until the worker reconciles in the background (3.4), reading a session refreshes
 import uuid
 from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
+from urllib.parse import quote
 
 from sqlalchemy import text
 from sqlalchemy.dialects.postgresql import Range
@@ -674,6 +675,13 @@ class SessionService:
 
     # --- reading ---------------------------------------------------------------------------------
 
+    def _open_url(self, username: str, slug: str, hub_url: str | None) -> str:
+        # The hub serves a named server at /user/<person>/<server>/, and the server is the project.
+        # Without the hub's own answer (lists read no hub), that path is the address: the session
+        # list sent none, so the portal never showed a way into a ready IDE (VM, 2026-12-02).
+        path = hub_url or f"/user/{quote(username, safe='')}/{quote(slug, safe='')}/"
+        return f"{self.hub_public_url}/{path.lstrip('/')}"
+
     def view(
         self,
         session: SessionRow,
@@ -703,9 +711,7 @@ class SessionService:
             preparation=self.preparation(session, project),
             starts_at=session.started_at,
             ends_at=session.ends_at,
-            open_url=f"{self.hub_public_url}/{hub_url.lstrip('/')}"
-            if state is State.READY and hub_url
-            else None,
+            open_url=self._open_url(owner.username, project.slug, hub_url) if state is State.READY else None,
             idle=Idle(minutes=session.idle_minutes, warn_at=idle_rules[0], end_at=idle_rules[1])
             if state is State.READY and session.idle_minutes and idle_rules
             else None,

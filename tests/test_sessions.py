@@ -41,6 +41,9 @@ async def test_asap_goes_from_queued_to_ready(client, fakes, project):
     ready = (await client.get(f"/v1/sessions/{session['id']}", headers=bearer(*ANA))).json()
     assert ready["state"] == "ready"
     assert ready["open_url"].endswith("/user/ana/painel/")
+    # The list, which the portal shows, carries the same address (it reads no hub).
+    listed = (await client.get("/v1/sessions", params={"state": "active"}, headers=bearer(*ANA))).json()
+    assert [s["open_url"] for s in listed["items"]] == [ready["open_url"]]
 
 
 async def test_the_project_lock_names_who_holds_it(client, fakes, project):
