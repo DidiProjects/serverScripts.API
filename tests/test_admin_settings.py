@@ -1,5 +1,6 @@
 """/v1/admin settings and classes (roadmap 6.2)."""
 
+import json
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import text
@@ -24,12 +25,12 @@ async def test_settings_are_read_changed_and_audited(client, fakes, project, db_
         assert changed.json()["settings"]["idle.end_minutes"] == 45
         for change, key in (({"idle.warn_minutes": 60}, "idle.warn_minutes"), ({"nope": 1}, "nope")):
             wrong = await client.put("/v1/admin/settings", json=change, headers=admin())
-            assert (wrong.status_code, wrong.json()["code"], list(wrong.json()["fields"])) == (
-                422,
-                "invalid_request",
-                [key],
-            )
-        assert "60" not in wrong.text
+            body = wrong.json()
+            assert (wrong.status_code, body["code"], list(body["fields"])) == (422, "invalid_request", [key])
+            # The refused value is not echoed. request_id is random hex and may hold "60" by chance
+            # (CI, 2026-12-02: "...6040bdfc0c"), so it is left out of the check.
+            body.pop("request_id", None)
+            assert "60" not in json.dumps(body)
         async with db_sessions() as db:
             details = await db.scalar(
                 text("SELECT details FROM audit_events WHERE action = 'settings.changed'")
