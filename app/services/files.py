@@ -4,7 +4,15 @@ hash and counts, never a name."""
 
 from datetime import UTC, datetime
 
-from app.core.errors import AppError, Forbidden, InvalidPath, NotFound, ProjectInUse, QuotaExceeded
+from app.core.errors import (
+    AppError,
+    Forbidden,
+    InvalidPath,
+    NotFound,
+    ProjectInUse,
+    ProjectPreparing,
+    QuotaExceeded,
+)
 from app.core.logging import get_logger
 from app.core.principal import Person
 from app.domain.schemas.files import FileItem, FileListing
@@ -30,10 +38,15 @@ class StorageUnavailable(AppError):
     code, status, title = "platform_unavailable", 503, "Plataforma indisponível"
 
 
+_PREPARING = "O projeto está sendo preparado; os arquivos aparecem em instantes."
+
+
 def refused(error: GatewayRefused) -> AppError:
     match error.code:
-        case "not_found" | "not_member":
-            # not_member here means sssd has not caught up with authentik yet: the same answer.
+        case "not_member":
+            # The API already checked membership: sssd has not caught up with authentik yet.
+            return ProjectPreparing(_PREPARING)
+        case "not_found":
             return NotFound()
         case "exists":
             return AlreadyExists("Já existe um arquivo ou pasta com esse nome.")
@@ -76,6 +89,9 @@ class FileService:
             )
 
     async def _call(self, op: str, project: ProjectRow, person: Person, **fields):
+        if project.storage_ready_at is None:
+            # The worker makes the folder within a minute of the project (services/storage.py).
+            raise ProjectPreparing(_PREPARING)
         key = await self.keys.get(project.slug)
         try:
             return await self.gateway.call(op, project.slug, person.username, key=key, **fields)

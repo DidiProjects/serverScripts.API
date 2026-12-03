@@ -86,6 +86,10 @@ class QuotaExceeded(AppError):
     code, status, title = "quota_exceeded", 413, "Cota excedida"
 
 
+class ProjectPreparing(AppError):
+    code, status, title = "project_preparing", 409, "Projeto em preparo"
+
+
 class ProjectLimitReached(AppError):
     code, status, title = "project_limit", 422, "Limite de projetos"
 
