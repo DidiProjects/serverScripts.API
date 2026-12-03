@@ -75,6 +75,8 @@ SHOWN_ZONE = timezone(timedelta(hours=-3))
 _FAILED = {"FAILED", "NODE_FAIL", "BOOT_FAIL", "OUT_OF_MEMORY"}
 # Warnings before a session's end, in minutes (ARQUITETURA, section 6); the 30 one also e-mails.
 END_WARNINGS = (30, 5)
+# A job that leaves this close to its end time ended by it (Slurm's own bookkeeping lags a little).
+END_GRACE = timedelta(minutes=2)
 # How long after its end a session's usage is still looked for in accounting.
 USAGE_WINDOW = timedelta(hours=24)
 
@@ -373,6 +375,12 @@ class SessionService:
                 await self._apply(session, Event.FAILED, now=now)
             else:
                 reason = EndReason(session.end_reason) if session.end_reason else None
+                if reason is None:
+                    # Nobody asked it to end: the time ran out only if Slurm says so or the end
+                    # time has come. A job lost earlier (the platform's restart killed it, 2026-12-03)
+                    # read "o tempo pedido acabou" with 3 h 26 min left.
+                    due = session.ends_at is not None and now >= session.ends_at - END_GRACE
+                    reason = EndReason.TIME_LIMIT if job.state == "TIMEOUT" or due else EndReason.FAILED
                 await self._apply(session, Event.JOB_GONE, reason, now=now)
             await self._tell_ended(session, project, owner)
             return
