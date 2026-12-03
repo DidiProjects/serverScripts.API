@@ -363,6 +363,7 @@ pertence a ele.
 | `forbidden` | 403 | ação sobre sessão de outra pessoa; rota de admin sem papel ou sem MFA |
 | `project_locked` | 409 | já há sessão no projeto no período pedido |
 | `project_in_use` | 409 | renomear, mover, apagar ou encerrar projeto durante sessão de outra pessoa |
+| `project_preparing` | 409 | arquivos de projeto cuja pasta o worker ainda não criou, ou de membro que o `sssd` da VM ainda não vê (até ~1 min) |
 | `slot_taken` | 409 | o período deixou de estar livre entre a consulta e a confirmação |
 | `cannot_extend` | 409 | mais tempo colide com reserva ou agendamento |
 | `reservation_conflict` | 409 | reserva de serviço colide |

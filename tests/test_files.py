@@ -6,7 +6,7 @@ import json
 import pytest
 from sqlalchemy import text
 
-from tests.conftest import bearer
+from tests.conftest import bearer, storage_ready
 
 ANA = ("ana", [])
 
@@ -14,6 +14,7 @@ ANA = ("ana", [])
 @pytest.fixture
 async def files_project(db_sessions, storage, project):
     storage.add_project("painel", {"ana": 10001, "bia": 10002})
+    await storage_ready(db_sessions, "painel")
     return storage
 
 
@@ -54,6 +55,22 @@ async def test_others_get_404_and_the_gateway_is_never_asked(client, files_proje
         response = await client.get("/v1/projects/painel/files", headers=headers)
         assert (response.status_code, response.json()["code"]) == (404, "not_found")
     assert storage.calls == []
+
+
+async def test_a_new_project_is_preparing_until_its_folder_and_group_reach_the_vm(
+    client, storage, project, db_sessions
+):
+    # No folder yet: the gateway is not asked.
+    before = await client.get("/v1/projects/painel/files", headers=bearer(*ANA))
+    assert (before.status_code, before.json()["code"]) == (409, "project_preparing")
+    assert storage.calls == []
+    # Folder made, but the VM's sssd does not see the member yet.
+    storage.add_project("painel", {})
+    await storage_ready(db_sessions, "painel")
+    lagging = await client.get("/v1/projects/painel/files", headers=bearer(*ANA))
+    assert (lagging.status_code, lagging.json()["code"]) == (409, "project_preparing")
+    storage.members["painel"]["ana"] = 10001
+    assert (await client.get("/v1/projects/painel/files", headers=bearer(*ANA))).status_code == 200
 
 
 async def test_gateway_codes_become_the_api_s(client, files_project):
