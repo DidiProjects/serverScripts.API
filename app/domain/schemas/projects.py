@@ -34,6 +34,9 @@ class ProjectDetail(BaseModel):
     last_used_at: datetime
     expires_at: datetime
     project_class: str = Field(serialization_alias="class")
+    # Whether its sessions reach the internet (through the egress proxy, each connection logged):
+    # the session form says so before the person asks (TELAS 2, "Internet").
+    internet: bool = False
     lock: Lock | None = None
 
 
