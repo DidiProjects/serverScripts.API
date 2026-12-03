@@ -11,7 +11,7 @@ from sqlalchemy import text
 
 from app.api.v1.internal.signature import get_internal_key
 from app.integrations.openbao.client import KeyStoreError, OpenBaoKeyStore
-from tests.conftest import bearer
+from tests.conftest import bearer, storage_ready
 from tests.test_sessions import ANA, ask
 
 HMAC_KEY = bytes(range(32))
@@ -67,8 +67,11 @@ async def test_an_unsigned_request_gets_nothing(client, fakes, key_store, projec
     assert reply.status_code == 401
 
 
-async def test_the_gateway_gets_the_project_s_key_with_every_call(client, storage, key_store, project):
+async def test_the_gateway_gets_the_project_s_key_with_every_call(
+    client, storage, key_store, project, db_sessions
+):
     storage.add_project("painel", {"ana": 10001})
+    await storage_ready(db_sessions, "painel")
     key = await key_store.create("painel")
     await client.post("/v1/projects/painel/files/folders", json={"path": "dados"}, headers=bearer(*ANA))
     await client.get("/v1/projects/painel/files", headers=bearer(*ANA))

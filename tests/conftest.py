@@ -145,6 +145,13 @@ async def client(app) -> AsyncIterator[AsyncClient]:
         yield client
 
 
+async def storage_ready(db_sessions, slug) -> None:
+    """The worker made the project's folder (services/storage.py)."""
+    async with db_sessions() as db:
+        await db.execute(text("UPDATE projects SET storage_ready_at = now() WHERE slug = :s"), {"s": slug})
+        await db.commit()
+
+
 async def add_project(db_sessions, slug, name=None, kind="team", gid=None, state="active", members=0) -> None:
     async with db_sessions() as session:
         await session.execute(
