@@ -122,6 +122,22 @@ async def test_a_failed_job_ends_the_session_as_failed(client, fakes, project):
     assert (failed["state"], failed["end_reason"]) == ("ended", "failed")
 
 
+async def test_a_job_lost_early_is_a_platform_failure_and_one_out_of_time_is_the_time_limit(
+    client, fakes, project
+):
+    hub, slurm = fakes
+    for state, expected in (("CANCELLED", "failed"), ("TIMEOUT", "time_limit")):
+        session = (await client.post("/v1/sessions", json=ask(), headers=bearer(*ANA))).json()
+        job_id = hub.servers[("ana", "painel")].job_id
+        slurm.set_state(job_id, "RUNNING")
+        hub.mark_ready("ana", "painel")
+        await client.get(f"/v1/sessions/{session['id']}", headers=bearer(*ANA))
+        # Gone from Slurm with hours left: a restart, a node lost; not the time asked for.
+        slurm.set_state(job_id, state)
+        ended = (await client.get(f"/v1/sessions/{session['id']}", headers=bearer(*ANA))).json()
+        assert (ended["state"], ended["end_reason"]) == ("ended", expected), state
+
+
 async def test_the_hub_refusing_ends_the_session_and_frees_the_lock(client, fakes, project):
     hub, _ = fakes
     hub.fail = True
