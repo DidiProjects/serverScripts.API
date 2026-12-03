@@ -45,6 +45,9 @@ class SessionRequest(_Duration):
     # RFC 3339 with its offset: a time without one would be read in the server's zone.
     start: AwareDatetime | None = None
     packages: dict[Runtime, list[str]] | None = None
+    # The admin decides whether a project may reach the internet; the person decides, session by
+    # session, whether this one does. Off unless asked.
+    internet: bool = False
 
 
 class ExtendRequest(_Duration):

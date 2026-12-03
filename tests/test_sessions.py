@@ -131,13 +131,21 @@ async def test_the_hub_refusing_ends_the_session_and_frees_the_lock(client, fake
     assert (await client.post("/v1/sessions", json=ask(), headers=bearer(*BIA))).status_code == 201
 
 
-async def test_internet_comes_from_the_project(client, fakes, db_sessions, project):
+async def test_internet_is_the_person_s_choice_where_the_admin_allows_it(client, fakes, db_sessions, project):
     hub, _ = fakes
+    # Not allowed for the project: asking for it is refused, and a session without it opens.
+    refused = await client.post("/v1/sessions", json=ask(internet=True), headers=bearer(*ANA))
+    assert (refused.status_code, refused.json()["code"]) == (422, "internet_not_allowed")
     async with db_sessions() as db:
         await db.execute(text("UPDATE projects SET internet_access = true WHERE slug = 'painel'"))
         await db.commit()
-    session = (await client.post("/v1/sessions", json=ask(), headers=bearer(*ANA))).json()
-    assert session["internet"] is True
+    # Allowed: off unless the person asks.
+    plain = (await client.post("/v1/sessions", json=ask(), headers=bearer(*ANA))).json()
+    assert plain["internet"] is False
+    assert hub.options[("ana", "painel")]["internet"] is False
+    await client.post(f"/v1/sessions/{plain['id']}/end", headers=bearer(*ANA))
+    online = (await client.post("/v1/sessions", json=ask(internet=True), headers=bearer(*ANA))).json()
+    assert online["internet"] is True
     assert hub.options[("ana", "painel")]["internet"] is True
 
 
