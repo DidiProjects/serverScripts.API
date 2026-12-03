@@ -58,6 +58,9 @@ async def test_quota_class_retention_and_internet(client, project, storage, db_s
     async with db_sessions() as db:
         details = await db.scalar(text("SELECT details FROM audit_events WHERE action = 'project.updated'"))
     assert details["internet_access"] is True and details["quota_bytes"] == 50 * GIB
+    # Members see it too: the session form tells them before they ask.
+    seen = await client.get("/v1/projects/painel", headers=bearer("ana", ["exec-proj-painel"]))
+    assert seen.json()["internet"] is True
 
     back = await client.put("/v1/admin/projects/painel", json={"project_class": "normal"}, headers=admin())
     assert (back.json()["project_class"], back.json()["class_until"]) == ("normal", None)
