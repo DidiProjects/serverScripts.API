@@ -94,13 +94,14 @@ uso). Cria o grupo-espelho no authentik antes de gravar; recusa do authentik: `5
 Qualquer membro. `POST { "email" }`: `201` com `{ id, email, invited_by, created_at, expires_at,
 link }`, e o mesmo link vai por e-mail (`project_invite`). O link só aparece nessa resposta: o
 banco guarda o sha256 do token. Recusa (`422`): e-mail inválido, pessoa já membro, convite pendente
-para o mesmo e-mail, 20 pendentes no projeto, 20 convites da pessoa em 24 h. `GET` lista os
+para o mesmo e-mail, 20 pendentes no projeto, 20 convites da pessoa em 24 h; `fields.email` diz
+qual (`invalid`, `member`, `pending`, `too_many`, `daily_limit`). `GET` lista os
 pendentes (sem link); `DELETE` revoga (`204`).
 
 ### `POST /v1/invitations/preview` e `POST /v1/invitations/accept`
 
 `{ "token" }` no corpo (no caminho ou na query, iria para os logs de acesso). Só a conta cujo
-e-mail é o convidado usa o convite (`403` para outra). Usado, revogado, vencido (7 dias) ou de
+e-mail é o convidado usa o convite (`403 invitation_other_email` para outra). Usado, revogado, vencido (7 dias) ou de
 projeto encerrado: `404 invitation_invalid`. `preview` devolve `{ project, invited_by, members,
 expires_at }`; `accept` põe a pessoa no projeto e no grupo-espelho (`422 project_limit` se ela já
 estiver no máximo) e devolve `{ "slug", "name" }`.
