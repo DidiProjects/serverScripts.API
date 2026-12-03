@@ -56,7 +56,7 @@ def create_app() -> FastAPI:
     # unexpected-error middleware answers; CORS outermost, so error answers carry its headers too
     # (otherwise the browser hides them from the front as a network error).
     app.add_middleware(errors.UnexpectedErrorMiddleware)
-    app.add_middleware(AccessLogMiddleware)
+    app.add_middleware(AccessLogMiddleware, timing_origins=settings.cors_origins())
     app.add_middleware(RequestIdMiddleware)
     if settings.cors_origins():
         app.add_middleware(

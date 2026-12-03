@@ -1,4 +1,6 @@
-"""One JSON line per request: method, route, status, duration and who asked.
+"""One JSON line per request: method, route, status, duration and who asked; and the time the app
+took, as a Server-Timing header, so the portal tells the server's share of a slow request from
+the network's (the VM's logs are not at hand when a screen is slow).
 
 The route is the template ("/v1/projects/{slug}/files/{path:path}"), never the path itself: a
 path can carry a file name, and the platform keeps none in its logs (CLAUDE.md). No query string,
@@ -15,8 +17,11 @@ log = get_logger("app.access")
 
 
 class AccessLogMiddleware:
-    def __init__(self, app: ASGIApp) -> None:
+    def __init__(self, app: ASGIApp, timing_origins: list[str] | None = None) -> None:
         self.app = app
+        # The browser shows a cross-origin Server-Timing only to the origins Timing-Allow-Origin
+        # names: the shell's, as for CORS.
+        self.timing_allow = ", ".join(timing_origins or []).encode()
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -29,6 +34,11 @@ class AccessLogMiddleware:
             nonlocal status
             if message["type"] == "http.response.start":
                 status = message["status"]
+                took = (time.perf_counter() - started) * 1000
+                headers = [*message.get("headers", []), (b"server-timing", f"app;dur={took:.1f}".encode())]
+                if self.timing_allow:
+                    headers.append((b"timing-allow-origin", self.timing_allow))
+                message = {**message, "headers": headers}
             await send(message)
 
         try:
