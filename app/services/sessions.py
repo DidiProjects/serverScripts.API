@@ -37,6 +37,7 @@ from app.domain.schemas.sessions import Idle, ProjectRef, Queue, Session, Sessio
 from app.domain.session_state import TERMINAL, EndReason, Event, InvalidTransition, State, next_state
 from app.domain.usage import oversized
 from app.infrastructure.database.models import PersonRow, ProjectRow, SessionRow
+from app.integrations.job_activity import JobActivity, JobActivityFiles
 from app.integrations.jupyterhub.port import Hub, HubError
 from app.integrations.mail.port import Mailer
 from app.integrations.prep_status import PrepStatus, PrepStatusFiles
@@ -75,6 +76,8 @@ SHOWN_ZONE = timezone(timedelta(hours=-3))
 _FAILED = {"FAILED", "NODE_FAIL", "BOOT_FAIL", "OUT_OF_MEMORY"}
 # Warnings before a session's end, in minutes (ARQUITETURA, section 6); the 30 one also e-mails.
 END_WARNINGS = (30, 5)
+# A job that leaves this close to its end time ended by it (Slurm's own bookkeeping lags a little).
+END_GRACE = timedelta(minutes=2)
 # How long after its end a session's usage is still looked for in accounting.
 USAGE_WINDOW = timedelta(hours=24)
 
@@ -373,6 +376,12 @@ class SessionService:
                 await self._apply(session, Event.FAILED, now=now)
             else:
                 reason = EndReason(session.end_reason) if session.end_reason else None
+                if reason is None:
+                    # Nobody asked it to end: the time ran out only if Slurm says so or the end
+                    # time has come. A job lost earlier (the platform's restart killed it, 2026-12-03)
+                    # read "o tempo pedido acabou" with 3 h 26 min left.
+                    due = session.ends_at is not None and now >= session.ends_at - END_GRACE
+                    reason = EndReason.TIME_LIMIT if job.state == "TIMEOUT" or due else EndReason.FAILED
                 await self._apply(session, Event.JOB_GONE, reason, now=now)
             await self._tell_ended(session, project, owner)
             return
@@ -797,10 +806,30 @@ async def start_scheduled(service: SessionService, now: datetime | None = None) 
     return started
 
 
-async def usage_report(service: SessionService, now: datetime | None = None) -> int:
+def _cgroup_cpus(activity: JobActivity, session: SessionRow) -> float:
+    """The job cgroup's CPU time (written every 30 s by the activity agent, the last sample kept
+    after the end) over the time it ran: every process of the job, those inside Apptainer too."""
+    sample = activity.read(session.slurm_job_id) if session.slurm_job_id else None
+    if sample is None or session.started_at is None:
+        return 0.0
+    ran = (sample.at - session.started_at).total_seconds()
+    return round(sample.cpu_seconds / ran, 2) if ran > 0 else 0.0
+
+
+async def usage_report(
+    service: SessionService, now: datetime | None = None, activity: JobActivity | None = None
+) -> int:
     """Real usage of the sessions that ended (roadmap 5.3), from accounting, which slurmdbd may
-    get some time after the job: retried every round for USAGE_WINDOW, then left unknown."""
+    get some time after the job: retried every round for USAGE_WINDOW, then left unknown.
+
+    The average cores is the larger of accounting's and the job cgroup's: in production every
+    session read 0 cores in accounting, even one held at 2 cores for a minute (2026-12-03), while
+    its memory peak was right; the cgroup counts every process of the job."""
     now = now or datetime.now(UTC)
+    if activity is None:
+        from app.core.config import get_settings
+
+        activity = JobActivityFiles(get_settings().ACTIVITY_DIR)
     recorded = 0
     for session in await service.sessions.usage_due(now - USAGE_WINDOW):
         try:
@@ -813,7 +842,7 @@ async def usage_report(service: SessionService, now: datetime | None = None) -> 
         await service.sessions.set(
             session.id,
             usage_max_mem_mb=usage.max_memory_mb,
-            usage_avg_cpus=Decimal(str(usage.avg_cpus)),
+            usage_avg_cpus=Decimal(str(max(usage.avg_cpus, _cgroup_cpus(activity, session)))),
         )
         recorded += 1
     await service.sessions.db.commit()
