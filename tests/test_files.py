@@ -8,7 +8,7 @@ from sqlalchemy import text
 
 from tests.conftest import bearer
 
-ANA = ("ana", ["exec-proj-painel"])
+ANA = ("ana", [])
 
 
 @pytest.fixture

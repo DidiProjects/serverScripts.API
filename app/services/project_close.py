@@ -4,9 +4,10 @@ The project first goes to `closing`, which the session routes no longer see (req
 active projects), and only if no session of it is open, waiting or scheduled; otherwise 409
 project_in_use. Then the key in OpenBao is destroyed and the files by the storage-gateway, in that
 order: once the key is gone the ciphertext is unreadable even if removing it fails, and removing it
-needs no key, so the retry still can. A step that fails leaves the project in `closing`, and the
-worker's close_projects tries again. At the end the project is `closed`, and the members get
-project.closed and an e-mail."""
+needs no key, so the retry still can. Then the mirror group in authentik goes (its name must be free
+for a new project of the same name) and the Slurm account keeps no member. A step that fails leaves
+the project in `closing`, and the worker's close_projects tries again. At the end the project is
+`closed`, its pending invitations revoked, and the members get project.closed and an e-mail."""
 
 import uuid
 from datetime import UTC, datetime
@@ -18,8 +19,11 @@ from app.core.errors import ProjectInUse
 from app.core.logging import get_logger
 from app.domain.session_state import LIVE
 from app.infrastructure.database.models import PersonRow, ProjectRow, SessionRow
+from app.integrations.authentik.port import Authentik, AuthentikError
 from app.integrations.openbao.client import KeyStore, KeyStoreError
+from app.integrations.slurm.port import Slurm, SlurmError
 from app.integrations.storage_gateway.port import GatewayRefused, StorageGateway
+from app.repositories.invitations import InvitationRepository
 from app.repositories.projects import ProjectRepository
 from app.services.audit import Actor, AuditService
 from app.services.notifications import Notifier
@@ -38,6 +42,8 @@ class ProjectClosing:
         gateway: StorageGateway,
         keys: KeyStore,
         notifier: Notifier,
+        authentik: Authentik | None = None,
+        slurm: Slurm | None = None,
     ) -> None:
         self.projects = projects
         self.db = projects.db
@@ -45,6 +51,8 @@ class ProjectClosing:
         self.gateway = gateway
         self.keys = keys
         self.notifier = notifier
+        self.authentik = authentik
+        self.slurm = slurm
 
     async def start(
         self, project: ProjectRow, actor: Actor, reason: Reason, now: datetime | None = None
@@ -93,6 +101,20 @@ class ProjectClosing:
             if error.code != "not_found":  # never created, or already gone: nothing to destroy
                 log.error("project files not destroyed", extra={"project": slug, "code": error.code})
                 return False
+        if project.authentik_group and self.authentik is not None:
+            try:
+                await self.authentik.delete_group(project.authentik_group)
+            except AuthentikError as error:
+                log.error(
+                    "mirror group not deleted", extra={"project": slug, "error_type": type(error).__name__}
+                )
+                return False
+        if self.slurm is not None:
+            try:
+                await self.slurm.set_account_users(f"proj-{slug}", set())
+            except SlurmError as error:
+                log.warning("slurm account not emptied", extra={"project": slug, "error": str(error)})
+        await InvitationRepository(self.db).revoke_all(project_id, now)
         await self.db.execute(
             update(ProjectRow).where(ProjectRow.id == project_id).values(state="closed", closed_at=now)
         )

@@ -5,6 +5,8 @@ from functools import lru_cache
 
 from app.core.config import get_settings, read_secret
 from app.infrastructure.events import EventBroker
+from app.integrations.authentik.client import AuthentikClient
+from app.integrations.authentik.port import Authentik
 from app.integrations.git_gateway.client import GitGatewayClient
 from app.integrations.git_gateway.port import GitGateway
 from app.integrations.job_activity import JobActivity, JobActivityFiles
@@ -20,6 +22,12 @@ from app.integrations.slurm.port import Slurm
 from app.integrations.storage_gateway.client import StorageGatewayClient
 from app.integrations.storage_gateway.port import StorageGateway
 from app.integrations.webhook_sender import HttpSender, Sender
+
+
+@lru_cache
+def get_authentik() -> Authentik:
+    settings = get_settings()
+    return AuthentikClient(settings.AUTHENTIK_API_URL, read_secret(settings.AUTHENTIK_API_TOKEN_FILE))
 
 
 @lru_cache

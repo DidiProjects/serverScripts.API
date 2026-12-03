@@ -9,7 +9,7 @@ from app.integrations.slurm.port import JobUsage
 from app.services.sessions import build_session_service, usage_report
 from tests.conftest import bearer
 
-ANA = ("ana", ["exec-proj-painel"])
+ANA = ("ana", [])
 ASK = {"project": "painel", "ide": "rstudio", "cpus": 8, "hours": 2, "mode": "asap"}
 
 

@@ -15,7 +15,7 @@ from app.services.retention import Retention
 from tests.conftest import bearer
 from tests.test_close_project import with_storage
 
-ANA = ("ana", ["exec-proj-painel"])
+ANA = ("ana", [])
 NOW = datetime.now(UTC)
 
 

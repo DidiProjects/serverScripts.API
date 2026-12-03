@@ -18,6 +18,7 @@ from app.api.v1.integrations import (
 )
 from app.api.v1.internal.egress import egress_service
 from app.api.v1.routers.projects import Closer, CloseRequest, Closing, close
+from app.api.v1.routers.projects import Projects as Membership
 from app.core.config import get_settings
 from app.core.errors import NotFound
 from app.domain.schemas.admin import (
@@ -206,6 +207,12 @@ async def close_project(slug: str, body: CloseRequest, admin: Admin, db: Db, ser
         raise NotFound()
     row = await PeopleRepository(db).by_username(admin.username)
     return await close(service, project, body, Actor("admin", row.id if row else None), "admin")
+
+
+@router.delete("/projects/{slug}/members/{username}", status_code=204)
+async def remove_member(slug: str, username: str, admin: Admin, service: Membership) -> None:
+    """Not the last member (the project is closed instead), nor someone with a session in it."""
+    await service.remove_member(admin, slug, username)
 
 
 def admin_clients(db: Db, secrets: Annotated[KeyStore, Depends(get_client_secrets)]) -> AdminClients:

@@ -1,0 +1,8 @@
+Convite para o projeto $project
+
+$by convidou você para o projeto $project no Servidor.
+
+Para aceitar, abra o link abaixo e entre com a sua conta deste e-mail:
+$link
+
+O convite vale por $days dias e só pode ser usado uma vez. Se não esperava este convite, ignore este e-mail.

@@ -9,8 +9,8 @@ from app.integrations.slurm.port import Reservation
 from app.services.sessions import build_session_service, end_warnings
 from tests.conftest import bearer
 
-ANA = ("ana", ["exec-proj-painel"])
-BIA = ("bia", ["exec-proj-painel"])
+ANA = ("ana", [])
+BIA = ("bia", [])
 ASK = {"project": "painel", "ide": "jupyter", "cpus": 2, "hours": 2, "mode": "asap"}
 
 

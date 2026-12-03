@@ -86,6 +86,18 @@ class QuotaExceeded(AppError):
     code, status, title = "quota_exceeded", 413, "Cota excedida"
 
 
+class ProjectLimitReached(AppError):
+    code, status, title = "project_limit", 422, "Limite de projetos"
+
+
+class InvitationInvalid(AppError):
+    code, status, title = "invitation_invalid", 404, "Convite inválido"
+
+
+class InvitationOtherEmail(AppError):
+    code, status, title = "invitation_other_email", 403, "Convite para outro e-mail"
+
+
 class InternetNotAllowed(AppError):
     code, status, title = "internet_not_allowed", 422, "Internet não liberada para o projeto"
 

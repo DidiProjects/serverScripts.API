@@ -25,10 +25,18 @@ JWKS_USER_AGENT = "serverScripts.API"
 
 
 class TokenVerifier:
-    def __init__(self, issuer: str, audience: str, admin_group: str, key_for: KeyResolver | None = None):
+    def __init__(
+        self,
+        issuer: str,
+        audience: str,
+        admin_group: str,
+        key_for: KeyResolver | None = None,
+        user_group: str = "",
+    ):
         self.issuer = issuer
         self.audience = audience
         self.admin_group = admin_group
+        self.user_group = user_group
         if key_for is None:
             # authentik sits behind Cloudflare, which answers 403 to urllib's default User-Agent
             # (measured 2026-12-02 on auth.didilv93.com; same cause as trem.API #63).
@@ -73,6 +81,7 @@ class TokenVerifier:
             groups=groups_set,
             mfa="mfa" in amr if isinstance(amr, list) else False,
             is_admin=self.admin_group in groups_set,
+            is_user=bool(self.user_group) and self.user_group in groups_set,
         )
 
 

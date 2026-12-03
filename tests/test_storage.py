@@ -4,16 +4,14 @@ from datetime import UTC, datetime
 
 from sqlalchemy import text
 
-from app.integrations.authentik.port import AuthentikGroup, AuthentikUser
+from app.core.principal import Person
+from app.integrations.authentik.port import AuthentikUser
 from app.integrations.openbao.client import KeyStoreError
-from app.repositories.people import PeopleRepository
 from app.repositories.projects import ProjectRepository
-from app.repositories.settings import SettingsRepository
-from app.services.members import IdNumbering, MemberSync
 from app.services.storage import ProjectStorage
+from tests.conftest import project_service
 from tests.fakes.authentik import FakeAuthentik
 from tests.fakes.keys import FakeKeyStore
-from tests.fakes.slurm import FakeSlurm
 from tests.fakes.storage_gateway import FakeStorageGateway
 
 NOW = datetime(2026, 11, 30, 12, 0, tzinfo=UTC)
@@ -21,17 +19,12 @@ MARINA = AuthentikUser(pk=1, username="marina", name="Marina", email="marina@exa
 
 
 async def sync(db_sessions, *slugs):
-    groups = [AuthentikGroup(f"exec-proj-{slug}", i + 1, {}, (MARINA,)) for i, slug in enumerate(slugs)]
-    async with db_sessions() as db:
-        await MemberSync(
-            FakeAuthentik(groups),
-            ProjectRepository(db),
-            PeopleRepository(db),
-            SettingsRepository(db),
-            IdNumbering(10000, 20000),
-            FakeSlurm(),
-        ).run(NOW)
-        await db.commit()
+    """Projects created as a person creates them (services/projects.py)."""
+    authentik = FakeAuthentik([MARINA])
+    marina = Person("marina", "Marina", "marina@example.org", is_user=True)
+    for slug in slugs:
+        async with db_sessions() as db:
+            await project_service(db, authentik).create(marina, slug, NOW)
 
 
 async def provision(db_sessions, keys, gateway):

@@ -13,7 +13,7 @@ from app.services.repos import repo_of, sync_repos
 from tests.conftest import bearer
 from tests.fakes.git_gateway import FakeGitGateway
 
-ANA = ("ana", ["exec-proj-painel"])
+ANA = ("ana", [])
 URL = "/v1/projects/painel/repos"
 
 

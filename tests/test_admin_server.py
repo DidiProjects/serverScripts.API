@@ -7,7 +7,7 @@ from sqlalchemy import text
 from app.integrations.slurm.port import Reservation
 from tests.conftest import ADMIN_GROUP, bearer
 
-ANA = ("ana", ["exec-proj-painel"])
+ANA = ("ana", [])
 ADMIN = {"username": "root", "groups": [ADMIN_GROUP], "mfa": True}
 ASK = {"project": "painel", "ide": "jupyter", "cpus": 2, "hours": 2, "mode": "asap"}
 

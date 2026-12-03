@@ -1,13 +1,33 @@
-"""Identity (roadmap 1.1): tokens of the people's provider, membership by group, admin with MFA,
-and GET /v1/me."""
+"""Identity (roadmap 1.1): tokens of the people's provider, the Servidor's access group,
+membership from the database (decided 2026-12-03), admin with MFA, and GET /v1/me."""
 
 import time
 
 import jwt
 from cryptography.hazmat.primitives.asymmetric import rsa
+from sqlalchemy import text
 
 from app.api.v1.dependencies import Admin, MemberProject
 from tests.conftest import ADMIN_GROUP, AUDIENCE, ISSUER, KEY, add_project, bearer, token
+
+
+async def person(db_sessions, username, *slugs):
+    """`username` in the people table and a member of `slugs` (closed ones too)."""
+    async with db_sessions() as db:
+        await db.execute(
+            text("INSERT INTO people (username, uid, gid) VALUES (:u, :uid, :uid)"),
+            {"u": username, "uid": 30000 + len(username)},
+        )
+        for slug in slugs:
+            await db.execute(
+                text(
+                    "INSERT INTO project_members (project_id, person_id) SELECT "
+                    "(SELECT id FROM projects WHERE slug = :slug), "
+                    "(SELECT id FROM people WHERE username = :u)"
+                ),
+                {"slug": slug, "u": username},
+            )
+        await db.commit()
 
 
 def add_test_routes(app):
@@ -24,13 +44,15 @@ async def test_me_lists_the_person_s_active_projects_and_limits(client, db_sessi
     await add_project(db_sessions, "painel-vendas", "Painel de vendas regional", members=3)
     await add_project(db_sessions, "arquivo-morto", "Arquivo morto", state="closed")
     await add_project(db_sessions, "alheio", "De outra pessoa")
-    groups = ["exec-proj-painel-vendas", "exec-proj-arquivo-morto", "exec-proj-fantasma", "outro-grupo"]
+    await person(db_sessions, "marina", "painel-vendas", "arquivo-morto")
+    # A mirror group in the token says nothing: membership is the database's.
+    groups = ["exec-proj-alheio", "outro-grupo"]
     response = await client.get("/v1/me", headers=bearer("marina", groups))
     assert response.status_code == 200, response.text
     body = response.json()
     assert (body["username"], body["display_name"], body["is_admin"]) == ("marina", "Marina", False)
     assert body["projects"] == [
-        {"slug": "painel-vendas", "name": "Painel de vendas regional", "kind": "team", "members": 3}
+        {"slug": "painel-vendas", "name": "Painel de vendas regional", "kind": "team", "members": 4}
     ]
     assert body["limits"] == {
         "cpus": [1, 8],
@@ -41,7 +63,15 @@ async def test_me_lists_the_person_s_active_projects_and_limits(client, db_sessi
         "duration_default": "PT4H",
         "concurrent_sessions": 2,
         "weekly_scheduled_hours": 40,
+        "projects": 3,
     }
+
+
+async def test_without_the_access_group_only_the_admin_gets_in(client):
+    refused = await client.get("/v1/me", headers=bearer("marina", access=False))
+    assert (refused.status_code, refused.json()["code"]) == (403, "forbidden")
+    admin = await client.get("/v1/me", headers=bearer("ana", [ADMIN_GROUP], access=False))
+    assert admin.status_code == 200
 
 
 async def test_admin_flag_comes_from_the_group(client):
@@ -91,9 +121,9 @@ async def test_member_reaches_the_project_others_get_the_same_404(app, client, d
     add_test_routes(app)
     await add_project(db_sessions, "painel-vendas")
     await add_project(db_sessions, "fechado", state="closed")
-    ok = await client.get(
-        "/test/projects/painel-vendas", headers=bearer("marina", ["exec-proj-painel-vendas"])
-    )
+    await person(db_sessions, "marina", "painel-vendas")
+    await person(db_sessions, "bruno", "fechado")
+    ok = await client.get("/test/projects/painel-vendas", headers=bearer("marina"))
     assert ok.json() == {"slug": "painel-vendas"}
     not_member = await client.get("/test/projects/painel-vendas", headers=bearer("bruno", []))
     missing = await client.get("/test/projects/nao-existe", headers=bearer("bruno", ["exec-proj-nao-existe"]))

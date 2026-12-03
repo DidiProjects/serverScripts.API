@@ -8,8 +8,8 @@ from sqlalchemy import text
 
 from tests.conftest import bearer
 
-ANA = bearer("ana", ["exec-proj-painel"])
-BIA = bearer("bia", ["exec-proj-painel"])
+ANA = bearer("ana", [])
+BIA = bearer("bia", [])
 TUS = {"Tus-Resumable": "1.0.0"}
 
 

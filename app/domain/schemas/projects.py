@@ -51,3 +51,51 @@ class Repo(BaseModel):
     mode: str
     linked_by: str | None
     created_at: datetime
+
+
+class ProjectCreate(BaseModel):
+    name: str = Field(max_length=200)
+
+
+class ProjectRef(BaseModel):
+    slug: str
+    name: str
+
+
+class InvitationCreate(BaseModel):
+    """One of them: an e-mail (a link goes to it) or a username (answered in the platform)."""
+
+    email: str | None = Field(default=None, max_length=254)
+    username: str | None = Field(default=None, max_length=150)
+
+
+class Invitation(BaseModel):
+    id: uuid.UUID
+    email: str | None
+    username: str | None
+    invited_by: str | None
+    created_at: datetime
+    expires_at: datetime
+
+
+class InvitationSent(Invitation):
+    # An e-mail invitation's link, shown only in this answer: the database keeps the token's hash.
+    link: str | None
+
+
+class InvitationReceived(BaseModel):
+    id: uuid.UUID
+    project: str
+    invited_by: str | None
+    expires_at: datetime
+
+
+class InvitationToken(BaseModel):
+    token: str = Field(min_length=20, max_length=200)
+
+
+class InvitationPreview(BaseModel):
+    project: str
+    invited_by: str | None
+    members: int
+    expires_at: datetime

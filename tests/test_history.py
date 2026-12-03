@@ -10,7 +10,7 @@ from tests.conftest import ADMIN_GROUP, bearer
 from tests.test_reservations import period, register, service
 
 ADMIN = {"username": "root", "groups": [ADMIN_GROUP], "mfa": True}
-ANA = ("ana", ["exec-proj-painel"])
+ANA = ("ana", [])
 ASK = {"project": "painel", "ide": "rstudio", "cpus": 2, "hours": 2, "mode": "asap"}
 
 pytestmark = pytest.mark.usefixtures("services")

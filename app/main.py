@@ -40,6 +40,7 @@ def create_app() -> FastAPI:
 
     app.include_router(me.router)
     app.include_router(projects.router)
+    app.include_router(projects.invitations)
     app.include_router(sessions.router)
     app.include_router(packages.router)
     app.include_router(files.router)

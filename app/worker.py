@@ -17,6 +17,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.integrations import (
+    get_authentik,
     get_batch_files,
     get_client_secrets,
     get_git_gateway,
@@ -28,10 +29,9 @@ from app.api.v1.integrations import (
     get_storage_gateway,
     get_webhook_sender,
 )
-from app.core.config import get_settings, read_secret
+from app.core.config import get_settings
 from app.core.logging import configure, get_logger
 from app.infrastructure.database.session import _sessions
-from app.integrations.authentik.client import AuthentikClient
 from app.integrations.authentik.port import Authentik
 from app.integrations.git_gateway.port import GitGateway
 from app.integrations.job_activity import JobActivity
@@ -41,14 +41,13 @@ from app.integrations.openbao.client import KeyStore
 from app.integrations.slurm.port import Slurm
 from app.integrations.storage_gateway.port import StorageGateway
 from app.integrations.webhook_sender import Sender
-from app.repositories.people import PeopleRepository
 from app.repositories.projects import ProjectRepository
 from app.repositories.repos import RepoRepository
 from app.repositories.settings import SettingsRepository
 from app.services.audit import AuditService
 from app.services.idle import IdleCheck
 from app.services.llm_batches import LlmBatches
-from app.services.members import IdNumbering, MemberSync
+from app.services.members import ProjectReconcile
 from app.services.notifications import Notifier
 from app.services.project_close import ProjectClosing, close_projects
 from app.services.repos import sync_repos
@@ -87,17 +86,11 @@ async def run_once(task: Task, db: AsyncSession) -> bool:
     return True
 
 
-def sync_members_task(authentik: Authentik, slurm: Slurm) -> Task:
-    settings = get_settings()
-    numbering = IdNumbering(settings.AUTHENTIK_UID_START_NUMBER, settings.AUTHENTIK_GID_START_NUMBER)
-
+def reconcile_projects_task(authentik: Authentik, slurm: Slurm) -> Task:
     async def run(db: AsyncSession) -> object:
-        sync = MemberSync(
-            authentik, ProjectRepository(db), PeopleRepository(db), SettingsRepository(db), numbering, slurm
-        )
-        return await sync.run()
+        return await ProjectReconcile(authentik, ProjectRepository(db), slurm).run()
 
-    return Task("sync_members", 300, run)
+    return Task("reconcile_projects", 300, run)
 
 
 def project_storage_task(keys: KeyStore, gateway: StorageGateway) -> Task:
@@ -135,20 +128,28 @@ def usage_report_task(hub: Hub, slurm: Slurm) -> Task:
     return Task("usage_report", 60, run)
 
 
-def close_projects_task(keys: KeyStore, gateway: StorageGateway) -> Task:
+def close_projects_task(keys: KeyStore, gateway: StorageGateway, authentik: Authentik, slurm: Slurm) -> Task:
     async def run(db: AsyncSession) -> object:
         closing = ProjectClosing(
-            ProjectRepository(db), AuditService(db), gateway, keys, Notifier(db, get_mailer())
+            ProjectRepository(db),
+            AuditService(db),
+            gateway,
+            keys,
+            Notifier(db, get_mailer()),
+            authentik,
+            slurm,
         )
         return await close_projects(closing)
 
     return Task("close_projects", 60, run)
 
 
-def retention_task(keys: KeyStore, gateway: StorageGateway) -> Task:
+def retention_task(keys: KeyStore, gateway: StorageGateway, authentik: Authentik, slurm: Slurm) -> Task:
     async def run(db: AsyncSession) -> object:
         projects = ProjectRepository(db)
-        closing = ProjectClosing(projects, AuditService(db), gateway, keys, Notifier(db, get_mailer()))
+        closing = ProjectClosing(
+            projects, AuditService(db), gateway, keys, Notifier(db, get_mailer()), authentik, slurm
+        )
         return await Retention(projects, SettingsRepository(db), closing).run()
 
     return Task("retention", 3600, run)
@@ -198,12 +199,12 @@ async def _loop(task: Task) -> None:
 async def main() -> None:
     settings = get_settings()
     configure(settings.LOG_LEVEL)
-    authentik = AuthentikClient(settings.AUTHENTIK_API_URL, read_secret(settings.AUTHENTIK_API_TOKEN_FILE))
+    authentik = get_authentik()
     tasks = [
-        sync_members_task(authentik, get_slurm()),
+        reconcile_projects_task(authentik, get_slurm()),
         project_storage_task(get_key_store(), get_storage_gateway()),
-        close_projects_task(get_key_store(), get_storage_gateway()),
-        retention_task(get_key_store(), get_storage_gateway()),
+        close_projects_task(get_key_store(), get_storage_gateway(), authentik, get_slurm()),
+        retention_task(get_key_store(), get_storage_gateway(), authentik, get_slurm()),
         sync_repos_task(get_git_gateway()),
         follow_batches_task(get_slurm(), get_batch_files()),
         webhooks_task(get_webhook_sender(), get_client_secrets()),

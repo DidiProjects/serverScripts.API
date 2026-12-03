@@ -7,7 +7,7 @@ from app.core.config import get_settings
 from tests.conftest import ADMIN_GROUP, bearer
 
 ADMIN = {"username": "root", "groups": [ADMIN_GROUP], "mfa": True}
-ANA = ("ana", ["exec-proj-painel"])
+ANA = ("ana", [])
 
 
 def admin():

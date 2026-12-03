@@ -13,7 +13,7 @@ from tests.conftest import ADMIN_GROUP, KEY, SERVICES_ISSUER, bearer
 from tests.conftest import AUDIENCE_SERVICES as AUDIENCE
 
 ADMIN = {"username": "root", "groups": [ADMIN_GROUP], "mfa": True}
-ANA = ("ana", ["exec-proj-painel"])
+ANA = ("ana", [])
 
 
 pytestmark = pytest.mark.usefixtures("services")

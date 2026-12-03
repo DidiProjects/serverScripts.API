@@ -11,7 +11,7 @@ from app.services.notifications import Notifier
 from tests.conftest import DATABASE_URL
 from tests.fakes.mail import FakeMailer
 
-ANA = Person("ana", "Ana", None, frozenset({"exec-proj-painel"}))
+ANA = Person("ana", "Ana", None, projects=frozenset({"painel"}))
 ADMIN = Person("root", "Admin", None, frozenset(), mfa=True, is_admin=True)
 
 
