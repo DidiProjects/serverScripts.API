@@ -18,6 +18,7 @@ from sqlalchemy.exc import IntegrityError
 from app.core.errors import (
     CannotExtend,
     Forbidden,
+    InternetNotAllowed,
     InvalidRequest,
     LimitExceeded,
     NotFound,
@@ -128,6 +129,9 @@ class SessionService:
         if await self.sessions.live_count_for(row.id) >= limits["session.max_concurrent_per_person"]:
             raise TooManySessions(limit=limits["session.max_concurrent_per_person"])
 
+        if request.internet and not project.internet_access:
+            raise InternetNotAllowed("O administrador não liberou internet para este projeto.")
+
         lists = await self._lists(project, request)
         if request.mode == "scheduled":
             return await self._schedule(row, project, request, lists, limits, now)
@@ -141,7 +145,7 @@ class SessionService:
             "memory_mb": request.cpus * self.memory_mb_per_cpu,
             "hours": Decimal(str(request.hours)),
             "mode": "asap",
-            "internet": project.internet_access,
+            "internet": request.internet,
             "state": (State.PREPARING if preparing else State.QUEUED).value,
             "prep_state": "running" if preparing else None,
             "hub_server": project.slug,
@@ -163,7 +167,12 @@ class SessionService:
             project_id=project.id,
             target_kind="session",
             target_ref=str(session.id),
-            details={"ide": request.ide, "cpus": request.cpus, "hours": request.hours},
+            details={
+                "ide": request.ide,
+                "cpus": request.cpus,
+                "hours": request.hours,
+                "internet": request.internet,
+            },
         )
         await self.sessions.db.commit()
 
@@ -213,7 +222,7 @@ class SessionService:
         free = AvailabilityService(self.slurm, self.sessions, self.settings)
         if not await free.can_start(project, request.cpus, request.hours, start, now):
             raise SlotTaken("Esse período não está mais livre. Escolha outro.")
-        project_id, slug, internet = project.id, project.slug, project.internet_access
+        project_id, slug, internet = project.id, project.slug, request.internet
         values = {
             "project_id": project_id,
             "person_id": row.id,

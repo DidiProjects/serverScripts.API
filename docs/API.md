@@ -177,9 +177,14 @@ cabe na janela consultada. Limites: `session.cpus`, `session.hours`, `days` de 1
   "duration": "PT3H30M",
   "mode": "scheduled",
   "start": "2026-11-25T08:00:00-03:00",
-  "packages": { "r": ["data.table", "fable", "ggplot2"] }
+  "packages": { "r": ["data.table", "fable", "ggplot2"] },
+  "internet": false
 }
 ```
+
+- `internet`: opcional, `false` por padrão. O admin decide se o projeto **pode** ter internet
+  (`internet_access`, que o projeto mostra aos membros como `internet`); a pessoa decide, sessão a
+  sessão, se esta terá. Pedir internet num projeto sem a liberação: `422 internet_not_allowed`.
 
 - Não há campo de memória: cada núcleo traz `limits.memory_mb_per_cpu` (plano, decisão 12.22), e a
   resposta mostra o total em `memory_mb`.
@@ -205,7 +210,7 @@ cabe na janela consultada. Limites: `session.cpus`, `session.hours`, `days` de 1
   (`GET /v1/sessions/{id}`) a atualiza pelo hub e pelo Slurm até o worker reconciliar em segundo
   plano (3.4). `503 platform_unavailable` se o hub não aceitar; a sessão termina como `failed` e a
   tranca fica livre.
-- `201` com a sessão. Erros: `409 slot_taken`, `409 project_locked`, `422 limit_exceeded`,
+- `201` com a sessão. Erros: `409 slot_taken`, `409 project_locked`, `422 internet_not_allowed`, `422 limit_exceeded`,
   `422 weekly_hours_exceeded`, `422 too_many_sessions`.
 
 ### Sessão (resposta)

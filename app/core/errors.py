@@ -86,6 +86,10 @@ class QuotaExceeded(AppError):
     code, status, title = "quota_exceeded", 413, "Cota excedida"
 
 
+class InternetNotAllowed(AppError):
+    code, status, title = "internet_not_allowed", 422, "Internet não liberada para o projeto"
+
+
 class InvalidPath(AppError):
     code, status, title = "invalid_path", 422, "Nome ou caminho inválido"
 
