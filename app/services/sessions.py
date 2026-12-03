@@ -711,6 +711,7 @@ class SessionService:
             preparation=self.preparation(session, project),
             starts_at=session.started_at,
             ends_at=session.ends_at,
+            ended_at=session.ended_at,
             open_url=self._open_url(owner.username, project.slug, hub_url) if state is State.READY else None,
             idle=Idle(minutes=session.idle_minutes, warn_at=idle_rules[0], end_at=idle_rules[1])
             if state is State.READY and session.idle_minutes and idle_rules

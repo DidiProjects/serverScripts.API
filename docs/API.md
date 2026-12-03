@@ -224,10 +224,14 @@ cabe na janela consultada. Limites: `session.cpus`, `session.hours`, `days` de 1
   "preparation": { "state": "done", "installed": 23, "failed": [] },
   "starts_at": null,
   "ends_at": null,
+  "ended_at": null,
   "open_url": null,
   "idle": null
 }
 ```
+
+`ends_at` é quando a sessão deve terminar; `ended_at`, quando terminou de fato (antes do fim, por
+inatividade, por quem pediu), para o histórico mostrar o tempo realmente usado.
 
 Com `state = ready`: `open_url` (link do JupyterHub para "Voltar ao IDE"), `ends_at` e
 `idle: { "minutes": 12, "warn_at": 20, "end_at": 30 }` quando houver contagem.
