@@ -37,6 +37,7 @@ from app.domain.schemas.sessions import Idle, ProjectRef, Queue, Session, Sessio
 from app.domain.session_state import TERMINAL, EndReason, Event, InvalidTransition, State, next_state
 from app.domain.usage import oversized
 from app.infrastructure.database.models import PersonRow, ProjectRow, SessionRow
+from app.integrations.job_activity import JobActivity, JobActivityFiles
 from app.integrations.jupyterhub.port import Hub, HubError
 from app.integrations.mail.port import Mailer
 from app.integrations.prep_status import PrepStatus, PrepStatusFiles
@@ -805,10 +806,30 @@ async def start_scheduled(service: SessionService, now: datetime | None = None) 
     return started
 
 
-async def usage_report(service: SessionService, now: datetime | None = None) -> int:
+def _cgroup_cpus(activity: JobActivity, session: SessionRow) -> float:
+    """The job cgroup's CPU time (written every 30 s by the activity agent, the last sample kept
+    after the end) over the time it ran: every process of the job, those inside Apptainer too."""
+    sample = activity.read(session.slurm_job_id) if session.slurm_job_id else None
+    if sample is None or session.started_at is None:
+        return 0.0
+    ran = (sample.at - session.started_at).total_seconds()
+    return round(sample.cpu_seconds / ran, 2) if ran > 0 else 0.0
+
+
+async def usage_report(
+    service: SessionService, now: datetime | None = None, activity: JobActivity | None = None
+) -> int:
     """Real usage of the sessions that ended (roadmap 5.3), from accounting, which slurmdbd may
-    get some time after the job: retried every round for USAGE_WINDOW, then left unknown."""
+    get some time after the job: retried every round for USAGE_WINDOW, then left unknown.
+
+    The average cores is the larger of accounting's and the job cgroup's: in production every
+    session read 0 cores in accounting, even one held at 2 cores for a minute (2026-12-03), while
+    its memory peak was right; the cgroup counts every process of the job."""
     now = now or datetime.now(UTC)
+    if activity is None:
+        from app.core.config import get_settings
+
+        activity = JobActivityFiles(get_settings().ACTIVITY_DIR)
     recorded = 0
     for session in await service.sessions.usage_due(now - USAGE_WINDOW):
         try:
@@ -821,7 +842,7 @@ async def usage_report(service: SessionService, now: datetime | None = None) -> 
         await service.sessions.set(
             session.id,
             usage_max_mem_mb=usage.max_memory_mb,
-            usage_avg_cpus=Decimal(str(usage.avg_cpus)),
+            usage_avg_cpus=Decimal(str(max(usage.avg_cpus, _cgroup_cpus(activity, session)))),
         )
         recorded += 1
     await service.sessions.db.commit()

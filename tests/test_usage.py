@@ -59,3 +59,26 @@ async def test_after_a_day_the_usage_is_no_longer_looked_for(client, fakes, proj
     assert await report(fakes, db_sessions) == 1
     [past] = (await client.get("/v1/sessions?state=past", headers=bearer(*ANA))).json()["items"]
     assert past["oversized"] is False
+
+
+async def test_the_cgroup_counts_cores_accounting_missed(client, fakes, project, db_sessions):
+    # In production accounting gave 0 cores for a session held at 2 cores (2026-12-03); the job
+    # cgroup, which the activity agent samples, counts every process.
+    from app.domain.idle import Sample
+
+    hub, slurm = fakes
+    session, job_id = await ended_session(client, fakes)
+    async with db_sessions() as db:
+        started = await db.scalar(
+            text("SELECT started_at FROM sessions WHERE id = :id"), {"id": session["id"]}
+        )
+
+    class Activity:
+        def read(self, job: int):
+            return Sample(300.0, started + timedelta(seconds=600)) if job == job_id else None
+
+    slurm.usage[job_id] = JobUsage(max_memory_mb=2150, avg_cpus=0.0)
+    async with db_sessions() as db:
+        assert await usage_report(build_session_service(db, hub, slurm), None, Activity()) == 1
+    [past] = (await client.get("/v1/sessions?state=past", headers=bearer(*ANA))).json()["items"]
+    assert past["usage"] == {"max_memory_mb": 2150, "avg_cpus": 0.5}
