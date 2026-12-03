@@ -49,6 +49,7 @@ async def project(project: MemberProject, db: Db) -> ProjectDetail:
         last_used_at=project.last_used_at,
         expires_at=project.expires_at,
         project_class=project.project_class,
+        internet=project.internet_access,
         lock=lock,
     )
 
