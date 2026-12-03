@@ -20,6 +20,58 @@ class ProjectRepository:
             select(ProjectRow).where(ProjectRow.slug == slug, ProjectRow.state == "active")
         )
 
+    async def member_slugs(self, username: str) -> frozenset[str]:
+        """The active projects `username` is a member of."""
+        rows = await self.db.scalars(
+            select(ProjectRow.slug)
+            .join(ProjectMemberRow, ProjectMemberRow.project_id == ProjectRow.id)
+            .join(PersonRow, PersonRow.id == ProjectMemberRow.person_id)
+            .where(PersonRow.username == username, ProjectRow.state == "active")
+        )
+        return frozenset(rows)
+
+    async def membership_count(self, person_id: uuid.UUID) -> int:
+        """Projects not closed the person is in (a closing one still counts until it is gone)."""
+        return await self.db.scalar(
+            select(func.count())
+            .select_from(ProjectMemberRow)
+            .join(ProjectRow, ProjectRow.id == ProjectMemberRow.project_id)
+            .where(ProjectMemberRow.person_id == person_id, ProjectRow.state != "closed")
+        )
+
+    async def slug_in_use(self, slug: str) -> bool:
+        return bool(
+            await self.db.scalar(
+                select(func.count()).where(ProjectRow.slug == slug, ProjectRow.state != "closed")
+            )
+        )
+
+    async def create(self, **values) -> uuid.UUID:
+        return (
+            await self.db.execute(insert(ProjectRow).values(**values).returning(ProjectRow.id))
+        ).scalar_one()
+
+    async def add_member(self, project_id: uuid.UUID, person_id: uuid.UUID, now: datetime) -> None:
+        await self.db.execute(
+            insert(ProjectMemberRow)
+            .values(project_id=project_id, person_id=person_id, synced_at=now)
+            .on_conflict_do_nothing()
+        )
+
+    async def remove_member(self, project_id: uuid.UUID, person_id: uuid.UUID) -> None:
+        await self.db.execute(
+            delete(ProjectMemberRow).where(
+                ProjectMemberRow.project_id == project_id, ProjectMemberRow.person_id == person_id
+            )
+        )
+
+    async def with_group(self) -> list[ProjectRow]:
+        """Active projects whose mirror group the API keeps in authentik."""
+        rows = await self.db.scalars(
+            select(ProjectRow).where(ProjectRow.state == "active", ProjectRow.authentik_group.is_not(None))
+        )
+        return list(rows)
+
     async def active_with_member_counts(self, slugs: frozenset[str]) -> list[tuple[ProjectRow, int]]:
         """The active projects among `slugs`, by name, each with its synced member count."""
         if not slugs:

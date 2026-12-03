@@ -51,3 +51,40 @@ class Repo(BaseModel):
     mode: str
     linked_by: str | None
     created_at: datetime
+
+
+class ProjectCreate(BaseModel):
+    name: str = Field(max_length=200)
+
+
+class ProjectRef(BaseModel):
+    slug: str
+    name: str
+
+
+class InvitationCreate(BaseModel):
+    email: str = Field(max_length=254)
+
+
+class Invitation(BaseModel):
+    id: uuid.UUID
+    email: str
+    invited_by: str | None
+    created_at: datetime
+    expires_at: datetime
+
+
+class InvitationSent(Invitation):
+    # Shown only in this answer: the database keeps the token's hash alone.
+    link: str
+
+
+class InvitationToken(BaseModel):
+    token: str = Field(min_length=20, max_length=200)
+
+
+class InvitationPreview(BaseModel):
+    project: str
+    invited_by: str | None
+    members: int
+    expires_at: datetime

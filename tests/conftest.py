@@ -7,6 +7,9 @@ import os
 import time
 from collections.abc import AsyncIterator
 
+# Where invitation links point (the shell's Servidor): set before the app reads its settings.
+os.environ.setdefault("WEB_PUBLIC_URL", "https://web.test/scripts")
+
 import jwt
 import pytest
 from alembic import command
@@ -18,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from app.api.v1.dependencies import get_service_verifier, get_verifier
 from app.api.v1.integrations import (
+    get_authentik,
     get_batch_files,
     get_client_secrets,
     get_hub,
@@ -30,6 +34,7 @@ from app.api.v1.integrations import (
 from app.core.auth import ServiceVerifier, TokenVerifier
 from app.infrastructure.database.session import get_db
 from app.main import create_app
+from tests.fakes.authentik import FakeAuthentik
 from tests.fakes.jupyterhub import FakeHub
 from tests.fakes.keys import FakeKeyStore
 from tests.fakes.llm_files import FakeBatchFiles
@@ -44,6 +49,7 @@ SERVICES_ISSUER = "https://auth.test/application/o/serverscripts-services/"
 AUDIENCE_SERVICES = "serverscripts-services"
 AUDIENCE = "serverscripts"
 ADMIN_GROUP = "serverscripts:admin"
+USER_GROUP = "serverscripts:user"
 KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 
 needs_db = pytest.mark.skipif(not DATABASE_URL, reason="TEST_DATABASE_URL not set")
@@ -51,7 +57,8 @@ _uids = itertools.count(20000)
 _gids = itertools.count(50000)
 
 
-def token(username="marina", groups=(), mfa=False, key=KEY, **claims) -> str:
+def token(username="marina", groups=(), mfa=False, key=KEY, access=True, **claims) -> str:
+    """A person's token; `access` adds the Servidor's access group, which every person route asks."""
     now = int(time.time())
     payload = {
         "iss": ISSUER,
@@ -63,7 +70,7 @@ def token(username="marina", groups=(), mfa=False, key=KEY, **claims) -> str:
         "preferred_username": username,
         "name": username.title(),
         "email": f"{username}@example.org",
-        "groups": list(groups),
+        "groups": [*groups, USER_GROUP] if access else list(groups),
         "amr": ["pwd", "mfa"] if mfa else ["pwd"],
         **claims,
     }
@@ -103,6 +110,7 @@ async def db_sessions(database) -> AsyncIterator[async_sessionmaker[AsyncSession
             "clients",
             "sessions",
             "package_lists",
+            "project_invitations",
             "project_members",
             "projects",
             "people",
@@ -115,7 +123,10 @@ async def db_sessions(database) -> AsyncIterator[async_sessionmaker[AsyncSession
 @pytest.fixture
 def app(db_sessions):
     app = create_app()
-    verifier = TokenVerifier(ISSUER, AUDIENCE, ADMIN_GROUP, key_for=lambda _token: KEY.public_key())
+    verifier = TokenVerifier(
+        ISSUER, AUDIENCE, ADMIN_GROUP, key_for=lambda _token: KEY.public_key(), user_group=USER_GROUP
+    )
+    directory = FakeAuthentik()
 
     async def test_db() -> AsyncIterator[AsyncSession]:
         async with db_sessions() as session:
@@ -123,6 +134,8 @@ def app(db_sessions):
 
     app.dependency_overrides[get_db] = test_db
     app.dependency_overrides[get_verifier] = lambda: verifier
+    app.dependency_overrides[get_authentik] = lambda: directory
+    app.state.fake_authentik = directory
     return app
 
 
@@ -190,17 +203,39 @@ def fakes(app, prep_status):
     return hub, slurm
 
 
+async def add_member(db_sessions, slug: str, username: str) -> None:
+    async with db_sessions() as db:
+        await db.execute(
+            text(
+                "INSERT INTO project_members (project_id, person_id) "
+                "SELECT (SELECT id FROM projects WHERE slug = :slug AND state <> 'closed'), "
+                "(SELECT id FROM people WHERE username = :username)"
+            ),
+            {"slug": slug, "username": username},
+        )
+        await db.commit()
+
+
+@pytest.fixture
+def authentik(app) -> FakeAuthentik:
+    return app.state.fake_authentik
+
+
 @pytest.fixture
 async def project(db_sessions):
+    """Project painel with ana and bia as members."""
     await add_project(db_sessions, "painel", "Painel")
     async with db_sessions() as db:
         await db.execute(
             text(
-                "INSERT INTO people (username, display_name, uid, gid) "
-                "VALUES ('ana', 'Ana', 10001, 10001), ('bia', 'Bia', 10002, 10002)"
+                "INSERT INTO people (username, display_name, email, uid, gid) "
+                "VALUES ('ana', 'Ana', 'ana@example.org', 10001, 10001), "
+                "('bia', 'Bia', 'bia@example.org', 10002, 10002)"
             )
         )
         await db.commit()
+    for username in ("ana", "bia"):
+        await add_member(db_sessions, "painel", username)
 
 
 @pytest.fixture
@@ -225,3 +260,28 @@ def files(app) -> FakeBatchFiles:
     store = FakeBatchFiles()
     app.dependency_overrides[get_batch_files] = lambda: store
     return store
+
+
+def project_service(db, authentik, slurm=None, mailer=None):
+    """ProjectService on `db` with fakes, as the routes build it."""
+    from app.repositories.invitations import InvitationRepository
+    from app.repositories.people import PeopleRepository
+    from app.repositories.projects import ProjectRepository
+    from app.repositories.settings import SettingsRepository
+    from app.services.audit import AuditService
+    from app.services.members import IdNumbering
+    from app.services.notifications import Notifier
+    from app.services.projects import ProjectService
+
+    return ProjectService(
+        ProjectRepository(db),
+        PeopleRepository(db),
+        InvitationRepository(db),
+        SettingsRepository(db),
+        AuditService(db),
+        Notifier(db, mailer or FakeMailer()),
+        authentik,
+        slurm or FakeSlurm(),
+        IdNumbering(10000, 20000),
+        "https://web.test/scripts",
+    )

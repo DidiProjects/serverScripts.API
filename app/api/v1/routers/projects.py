@@ -6,23 +6,124 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
 from app.api.v1.dependencies import CurrentPerson, Db, MemberProject
-from app.api.v1.integrations import get_git_gateway, get_key_store, get_mailer, get_storage_gateway
+from app.api.v1.integrations import (
+    get_authentik,
+    get_git_gateway,
+    get_key_store,
+    get_mailer,
+    get_slurm,
+    get_storage_gateway,
+)
+from app.core.config import get_settings
 from app.core.errors import InvalidRequest
-from app.domain.schemas.projects import Disk, Lock, Member, ProjectDetail, Repo, RepoLink
+from app.domain.schemas.projects import (
+    Disk,
+    Invitation,
+    InvitationCreate,
+    InvitationPreview,
+    InvitationSent,
+    InvitationToken,
+    Lock,
+    Member,
+    ProjectCreate,
+    ProjectDetail,
+    ProjectRef,
+    Repo,
+    RepoLink,
+)
+from app.integrations.authentik.port import Authentik
 from app.integrations.git_gateway.port import GitGateway
 from app.integrations.mail.port import Mailer
 from app.integrations.openbao.client import KeyStore
+from app.integrations.slurm.port import Slurm
 from app.integrations.storage_gateway.port import StorageGateway
+from app.repositories.invitations import InvitationRepository
 from app.repositories.people import PeopleRepository
 from app.repositories.projects import ProjectRepository
 from app.repositories.repos import RepoRepository
 from app.repositories.sessions import SessionRepository
+from app.repositories.settings import SettingsRepository
 from app.services.audit import Actor, AuditService
+from app.services.members import IdNumbering
 from app.services.notifications import Notifier
 from app.services.project_close import ProjectClosing
+from app.services.projects import ProjectService
 from app.services.repos import Repos
 
 router = APIRouter(prefix="/v1/projects", tags=["projects"])
+invitations = APIRouter(prefix="/v1/invitations", tags=["projects"])
+
+
+def project_service(
+    db: Db,
+    authentik: Annotated[Authentik, Depends(get_authentik)],
+    slurm: Annotated[Slurm, Depends(get_slurm)],
+    mailer: Annotated[Mailer, Depends(get_mailer)],
+) -> ProjectService:
+    settings = get_settings()
+    return ProjectService(
+        ProjectRepository(db),
+        PeopleRepository(db),
+        InvitationRepository(db),
+        SettingsRepository(db),
+        AuditService(db),
+        Notifier(db, mailer),
+        authentik,
+        slurm,
+        IdNumbering(settings.AUTHENTIK_UID_START_NUMBER, settings.AUTHENTIK_GID_START_NUMBER),
+        settings.WEB_PUBLIC_URL,
+    )
+
+
+Projects = Annotated[ProjectService, Depends(project_service)]
+
+
+@router.post("", status_code=201)
+async def create_project(body: ProjectCreate, person: CurrentPerson, service: Projects) -> ProjectRef:
+    """Anyone with access, up to project.max_per_person; the creator is its first member."""
+    project = await service.create(person, body.name)
+    return ProjectRef(slug=project.slug, name=project.name)
+
+
+@router.get("/{slug}/invitations")
+async def pending_invitations(project: MemberProject, service: Projects) -> list[Invitation]:
+    return [Invitation(**vars(i)) for i in await service.pending(project)]
+
+
+@router.post("/{slug}/invitations", status_code=201)
+async def invite(
+    body: InvitationCreate, project: MemberProject, person: CurrentPerson, service: Projects
+) -> InvitationSent:
+    """Any member. The e-mail gets the link; the answer shows it once, to share by hand."""
+    invitation, link = await service.invite(person, project, body.email)
+    return InvitationSent(**vars(invitation), link=link)
+
+
+@router.delete("/{slug}/invitations/{invitation_id}", status_code=204)
+async def revoke_invitation(
+    invitation_id: uuid.UUID, project: MemberProject, person: CurrentPerson, service: Projects
+) -> None:
+    await service.revoke(person, project, invitation_id)
+
+
+@router.post("/{slug}/leave", status_code=204)
+async def leave(project: MemberProject, person: CurrentPerson, service: Projects) -> None:
+    """Not the last member (who closes the project instead), nor with a session of theirs in it."""
+    await service.leave(person, project)
+
+
+# The token goes in the body: a path or query would put it in access logs.
+@invitations.post("/preview")
+async def preview_invitation(
+    body: InvitationToken, person: CurrentPerson, service: Projects
+) -> InvitationPreview:
+    return InvitationPreview(**vars(await service.preview(person, body.token)))
+
+
+@invitations.post("/accept")
+async def accept_invitation(body: InvitationToken, person: CurrentPerson, service: Projects) -> ProjectRef:
+    project = await service.accept(person, body.token)
+    return ProjectRef(slug=project.slug, name=project.name)
 
 
 @router.get("/{slug}")
@@ -68,8 +169,11 @@ def closing_service(
     gateway: Annotated[StorageGateway, Depends(get_storage_gateway)],
     keys: Annotated[KeyStore, Depends(get_key_store)],
     mailer: Annotated[Mailer, Depends(get_mailer)],
+    authentik: Annotated[Authentik, Depends(get_authentik)],
 ) -> ProjectClosing:
-    return ProjectClosing(ProjectRepository(db), AuditService(db), gateway, keys, Notifier(db, mailer))
+    return ProjectClosing(
+        ProjectRepository(db), AuditService(db), gateway, keys, Notifier(db, mailer), authentik
+    )
 
 
 Closer = Annotated[ProjectClosing, Depends(closing_service)]

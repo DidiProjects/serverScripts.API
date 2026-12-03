@@ -26,6 +26,8 @@ class Limits(BaseModel):
     duration_default: timedelta
     concurrent_sessions: int
     weekly_scheduled_hours: int
+    # Projects a person may be in (admin_settings project.max_per_person).
+    projects: int
 
 
 class Me(BaseModel):

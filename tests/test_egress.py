@@ -10,7 +10,7 @@ from app.api.v1.internal.signature import get_internal_key
 from tests.conftest import ADMIN_GROUP, bearer
 from tests.test_keys import HMAC_KEY, signed
 
-ANA = ("ana", ["exec-proj-painel"])
+ANA = ("ana", [])
 ADMIN = {"username": "root", "groups": [ADMIN_GROUP], "mfa": True}
 ASK = {"project": "painel", "ide": "jupyter", "cpus": 2, "hours": 2, "mode": "asap"}
 MB = 1024 * 1024

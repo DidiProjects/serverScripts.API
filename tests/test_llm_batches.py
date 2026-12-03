@@ -162,6 +162,4 @@ async def test_the_admin_sees_and_cancels_batches(client, fakes, project, files,
             await db.scalar(text("SELECT actor_kind FROM audit_events WHERE action = 'llm.batch_cancelled'"))
             == "admin"
         )
-    assert (
-        await client.get("/v1/admin/llm/batches", headers=bearer("ana", ["exec-proj-painel"]))
-    ).status_code == 403
+    assert (await client.get("/v1/admin/llm/batches", headers=bearer("ana", []))).status_code == 403

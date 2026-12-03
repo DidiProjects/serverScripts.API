@@ -1,11 +1,14 @@
 """What a route needs from the caller, as FastAPI dependencies (docs/ARQUITETURA.md, section 4).
 
-- current_person: a valid token of the people's provider, else 401;
-- require_member: the project of the path, active, with the person in its group; a project that
-  does not exist and one the person is not a member of are the same 404 (never confirm existence);
+- current_person: a valid token of the people's provider, else 401; the Servidor's access group
+  (or the admin's), else 403; the person's projects read from the database;
+- require_member: the project of the path, active, with the person among its members; a project
+  that does not exist and one the person is not a member of are the same 404 (never confirm
+  existence);
 - require_admin: the admin group and a second factor at login, else 403.
 """
 
+from dataclasses import replace
 from functools import lru_cache
 from typing import Annotated
 
@@ -27,7 +30,12 @@ Db = Annotated[AsyncSession, Depends(get_db)]
 @lru_cache
 def get_verifier() -> TokenVerifier:
     settings = get_settings()
-    return TokenVerifier(settings.AUTHENTIK_ISSUER, settings.SCRIPTS_AUDIENCE, settings.ADMIN_GROUP)
+    return TokenVerifier(
+        settings.AUTHENTIK_ISSUER,
+        settings.SCRIPTS_AUDIENCE,
+        settings.ADMIN_GROUP,
+        user_group=settings.USER_GROUP,
+    )
 
 
 def _bearer(request: Request) -> str:
@@ -38,12 +46,16 @@ def _bearer(request: Request) -> str:
 
 
 async def current_person(
-    request: Request, verifier: Annotated[TokenVerifier, Depends(get_verifier)]
+    request: Request, verifier: Annotated[TokenVerifier, Depends(get_verifier)], db: Db
 ) -> Person:
     person = await verifier.person(_bearer(request))
     # The access log names who asked (api/middleware/access_log.py).
     request.scope.setdefault("state", {})["principal"] = person
-    return person
+    if not (person.is_user or person.is_admin):
+        raise Forbidden("Sua conta não tem acesso ao Servidor. Peça ao administrador.")
+    # Membership changes (an invitation accepted, a member removed) count at the next request,
+    # not at the next token.
+    return replace(person, projects=await ProjectRepository(db).member_slugs(person.username))
 
 
 CurrentPerson = Annotated[Person, Depends(current_person)]

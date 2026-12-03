@@ -5,8 +5,8 @@ from datetime import UTC, datetime, timedelta
 from app.integrations.slurm.port import Reservation, SlurmError
 from tests.conftest import bearer
 
-ANA = ("ana", ["exec-proj-painel"])
-BIA = ("bia", ["exec-proj-painel"])
+ANA = ("ana", [])
+BIA = ("bia", [])
 
 
 def at(value: str) -> datetime:

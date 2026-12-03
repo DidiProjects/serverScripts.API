@@ -12,17 +12,23 @@ class PeopleRepository:
         self.db = db
 
     async def upsert(
-        self, username: str, display_name: str | None, email: str | None, uid: int, gid: int
+        self,
+        username: str,
+        display_name: str | None,
+        email: str | None,
+        uid: int,
+        gid: int,
+        authentik_pk: int | None = None,
     ) -> uuid.UUID:
         """By uid, the stable identity (what owns files on disk); a username renamed in authentik
         follows it."""
-        statement = insert(PersonRow).values(
-            username=username, display_name=display_name, email=email, uid=uid, gid=gid
+        values = {"username": username, "display_name": display_name, "email": email, "gid": gid}
+        if authentik_pk is not None:
+            values["authentik_pk"] = authentik_pk
+        statement = insert(PersonRow).values(uid=uid, **values)
+        statement = statement.on_conflict_do_update(index_elements=[PersonRow.uid], set_=values).returning(
+            PersonRow.id
         )
-        statement = statement.on_conflict_do_update(
-            index_elements=[PersonRow.uid],
-            set_={"username": username, "display_name": display_name, "email": email, "gid": gid},
-        ).returning(PersonRow.id)
         return (await self.db.execute(statement)).scalar_one()
 
     async def by_username(self, username: str) -> PersonRow | None:

@@ -34,5 +34,6 @@ class MeService:
                 duration_default=timedelta(hours=limits["session.hours"]["default"]),
                 concurrent_sessions=limits["session.max_concurrent_per_person"],
                 weekly_scheduled_hours=limits["schedule.weekly_hours_per_person"],
+                projects=limits["project.max_per_person"],
             ),
         )

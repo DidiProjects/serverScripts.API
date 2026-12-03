@@ -27,6 +27,12 @@ class Settings(BaseSettings):
     AUTHENTIK_API_URL: str = ""
     AUTHENTIK_API_TOKEN_FILE: str = ""
     ADMIN_GROUP: str = "serverscripts:admin"
+    # Who may use the Servidor at all (decided 2026-12-03): the only group the admin grants in
+    # authentik. Projects and their members live here; authentik keeps only mirror groups
+    # exec-proj-<slug>, which the API writes for the node's sssd.
+    USER_GROUP: str = "serverscripts:user"
+    # The Servidor in the shell (trem.FRONT), for the links e-mails carry: invitations.
+    WEB_PUBLIC_URL: str = ""
     # The LDAP provider's uidStartNumber and gidStartNumber in authentik: people's uids and the
     # projects' gids are computed as it does (services/members.py). People start at 10000, the
     # range the node's session firewall applies to.

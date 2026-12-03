@@ -29,6 +29,7 @@ class PersonRow(Base):
     gid: Mapped[int]
     created_at: Mapped[datetime] = mapped_column(server_default="now()")
     last_seen_at: Mapped[datetime | None]
+    authentik_pk: Mapped[int | None] = mapped_column(unique=True)
 
 
 class ProjectRow(Base):
@@ -37,7 +38,8 @@ class ProjectRow(Base):
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, server_default="gen_random_uuid()"
     )
-    slug: Mapped[str] = mapped_column(Text, unique=True)
+    # Unique among projects not closed (migration 0019): a closed project's name can come back.
+    slug: Mapped[str] = mapped_column(Text)
     name: Mapped[str]
     kind: Mapped[str]
     gid: Mapped[int] = mapped_column(unique=True)
@@ -55,6 +57,8 @@ class ProjectRow(Base):
     closed_at: Mapped[datetime | None]
     closed_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("people.id"))
     close_reason: Mapped[str | None]
+    # The mirror group exec-proj-<slug> the API keeps in authentik for the node's sssd.
+    authentik_group: Mapped[str | None]
 
 
 class ProjectMemberRow(Base):
@@ -63,6 +67,25 @@ class ProjectMemberRow(Base):
     project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"), primary_key=True)
     person_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("people.id"), primary_key=True)
     synced_at: Mapped[datetime] = mapped_column(server_default="now()")
+
+
+class ProjectInvitationRow(Base):
+    """Only the token's sha256 is kept: the link is shown once, to whoever invited."""
+
+    __tablename__ = "project_invitations"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default="gen_random_uuid()"
+    )
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"))
+    email: Mapped[str]
+    token_hash: Mapped[str] = mapped_column(unique=True)
+    invited_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("people.id"))
+    created_at: Mapped[datetime] = mapped_column(server_default="now()")
+    expires_at: Mapped[datetime]
+    accepted_at: Mapped[datetime | None]
+    accepted_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("people.id"))
+    revoked_at: Mapped[datetime | None]
 
 
 class AdminSettingRow(Base):
