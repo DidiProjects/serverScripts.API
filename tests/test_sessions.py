@@ -101,6 +101,9 @@ async def test_ending_a_ready_session_waits_for_the_job(client, fakes, project):
     assert (ending["state"], ending["end_reason"]) == ("ending", "user")
     ended = (await client.get(f"/v1/sessions/{session['id']}", headers=bearer(*ANA))).json()
     assert (ended["state"], ended["end_reason"]) == ("ended", "user")
+    # When it really ended, before its planned end: the history shows the time used.
+    assert ended["ended_at"] is not None and ended["ended_at"] < ended["ends_at"]
+    assert ending["ended_at"] is None
     # The lock is free again.
     assert (await client.post("/v1/sessions", json=ask(), headers=bearer(*BIA))).status_code == 201
 

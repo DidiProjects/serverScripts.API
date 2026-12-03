@@ -104,7 +104,10 @@ class Session(BaseModel):
     queue: Queue | None
     preparation: Preparation | None = None
     starts_at: datetime | None
+    # ends_at is when the session is due to end; ended_at when it did (an early end, an idle one),
+    # which the history needs for the time really used.
     ends_at: datetime | None
+    ended_at: datetime | None = None
     open_url: str | None
     idle: Idle | None = None
     usage: Usage | None = None
