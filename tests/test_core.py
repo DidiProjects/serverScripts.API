@@ -144,3 +144,17 @@ def test_secret_is_read_without_trailing_newline(tmp_path):
     secret = tmp_path / "token"
     secret.write_text("s3cr3t\n")
     assert read_secret(str(secret)) == "s3cr3t"
+
+
+async def test_each_answer_says_how_long_the_app_took_and_who_may_read_it(monkeypatch):
+    monkeypatch.setenv("CORS_ORIGINS", "https://web.example")
+    from app.core.config import get_settings
+
+    get_settings.cache_clear()
+    try:
+        response = await call(create_app(), "GET", "/healthz")
+    finally:
+        get_settings.cache_clear()
+    timing = response.headers["server-timing"]
+    assert timing.startswith("app;dur=") and float(timing.split("=")[1]) >= 0
+    assert response.headers["timing-allow-origin"] == "https://web.example"
