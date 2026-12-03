@@ -28,6 +28,7 @@ from app.core.errors import (
     Forbidden,
     InvalidRequest,
     InvitationInvalid,
+    InvitationOtherEmail,
     NotFound,
     PlatformUnavailable,
     ProjectInUse,
@@ -251,9 +252,14 @@ class ProjectService:
                 fields={"email": "pending"},
             )
         if len(await self.invitations.pending(project_id, now)) >= PENDING_PER_PROJECT:
-            raise InvalidRequest(f"O projeto já tem {PENDING_PER_PROJECT} convites pendentes.")
+            raise InvalidRequest(
+                f"O projeto já tem {PENDING_PER_PROJECT} convites pendentes.", fields={"email": "too_many"}
+            )
         if await self.invitations.sent_since(row.id, now - timedelta(days=1)) >= INVITES_PER_DAY:
-            raise InvalidRequest(f"Limite de {INVITES_PER_DAY} convites por dia atingido; tente amanhã.")
+            raise InvalidRequest(
+                f"Limite de {INVITES_PER_DAY} convites por dia atingido; tente amanhã.",
+                fields={"email": "daily_limit"},
+            )
         token = secrets.token_urlsafe(32)
         created = await self.invitations.create(
             project_id, email, token_hash(token), row.id, now + timedelta(days=INVITE_DAYS)
@@ -306,7 +312,9 @@ class ProjectService:
         ):
             raise InvitationInvalid("Convite inválido, usado ou vencido.")
         if (person.email or "").strip().lower() != invitation.email:
-            raise Forbidden("Este convite foi enviado para outro e-mail. Entre com a conta desse e-mail.")
+            raise InvitationOtherEmail(
+                "Este convite foi enviado para outro e-mail. Entre com a conta desse e-mail."
+            )
         return invitation, project, by
 
     async def preview(self, person: Person, token: str, now: datetime | None = None) -> Preview:

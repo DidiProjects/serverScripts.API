@@ -94,6 +94,10 @@ class InvitationInvalid(AppError):
     code, status, title = "invitation_invalid", 404, "Convite inválido"
 
 
+class InvitationOtherEmail(AppError):
+    code, status, title = "invitation_other_email", 403, "Convite para outro e-mail"
+
+
 class InternetNotAllowed(AppError):
     code, status, title = "internet_not_allowed", 422, "Internet não liberada para o projeto"
 

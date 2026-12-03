@@ -109,7 +109,7 @@ async def test_invite_accept_and_the_link_works_once(client, people, authentik, 
 
     # Only the invited e-mail's account can use it.
     other = await client.post("/v1/invitations/accept", json={"token": token}, headers=bearer("caio"))
-    assert (other.status_code, other.json()["code"]) == (403, "forbidden")
+    assert (other.status_code, other.json()["code"]) == (403, "invitation_other_email")
     preview = await client.post("/v1/invitations/preview", json={"token": token}, headers=bearer("bruno"))
     assert preview.status_code == 200
     assert (preview.json()["project"], preview.json()["invited_by"], preview.json()["members"]) == (
