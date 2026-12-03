@@ -25,13 +25,15 @@ CREATE TABLE people (
     uid           INTEGER UNIQUE NOT NULL,
     gid           INTEGER NOT NULL,
     created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
-    last_seen_at  TIMESTAMPTZ
+    last_seen_at  TIMESTAMPTZ,
+    authentik_pk  INTEGER UNIQUE                 -- o usuário no authentik (grupos-espelho)
 );
 
--- Projeto = grupo exec-proj-<slug> no authentik
+-- Projeto criado na plataforma (decisão de 2026-12-03); o authentik tem só o grupo-espelho
 CREATE TABLE projects (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    slug            TEXT UNIQUE NOT NULL CHECK (slug ~ '^[a-z0-9][a-z0-9-]{1,62}$'),
+    -- Único entre os não encerrados (índice projects_slug_open): o nome volta depois de encerrar.
+    slug            TEXT NOT NULL CHECK (slug ~ '^[a-z0-9][a-z0-9-]{1,62}$'),
     name            TEXT NOT NULL,
     kind            TEXT NOT NULL CHECK (kind IN ('individual', 'team')),
     gid             INTEGER UNIQUE NOT NULL,
@@ -49,15 +51,30 @@ CREATE TABLE projects (
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
     closed_at       TIMESTAMPTZ,
     closed_by       UUID REFERENCES people(id),
-    close_reason    TEXT CHECK (close_reason IN ('member', 'admin', 'retention'))
+    close_reason    TEXT CHECK (close_reason IN ('member', 'admin', 'retention')),
+    authentik_group TEXT                          -- pk do grupo-espelho exec-proj-<slug>
 );
 
--- Cópia dos membros do grupo do authentik (fonte da verdade é o authentik)
+-- Os membros (fonte da verdade); o grupo-espelho no authentik segue esta tabela
 CREATE TABLE project_members (
     project_id  UUID REFERENCES projects(id) ON DELETE CASCADE,
     person_id   UUID REFERENCES people(id) ON DELETE CASCADE,
     synced_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (project_id, person_id)
+);
+
+-- Convites por e-mail (decisão de 2026-12-03): só o sha256 do token; uso único, 7 dias, revogável
+CREATE TABLE project_invitations (
+    id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    project_id   UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    email        TEXT NOT NULL CHECK (email = lower(email)),
+    token_hash   TEXT NOT NULL UNIQUE,
+    invited_by   UUID REFERENCES people(id),
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    expires_at   TIMESTAMPTZ NOT NULL,
+    accepted_at  TIMESTAMPTZ,
+    accepted_by  UUID REFERENCES people(id),
+    revoked_at   TIMESTAMPTZ
 );
 
 -- Listas de pacotes: padrão por runtime (project_id NULL) e ajuste por projeto
@@ -267,6 +284,7 @@ CREATE TABLE events_outbox (
 | `server.paused` | `false` (6.1: pausa do admin) |
 | `llm.window` | ausente: `{ "start": "HH:MM" (UTC), "hours", "cpus" }` reserva os núcleos da IA todo dia; os períodos livres descontam (6.2) |
 | `project.default_quota_bytes` | 20 GB |
+| `project.max_per_person` | 3 (projetos de que uma pessoa pode ser membro; decisão de 2026-12-03) |
 | `retention.days`, `retention.warn_days` | 30, 7 |
 | `egress.alert_bytes_per_day` | 50 MB |
 

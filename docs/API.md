@@ -35,7 +35,8 @@ Convenções:
 }
 ```
 
-`projects` são os grupos `exec-proj-<slug>` do token que existem como projeto ativo. Em `limits`,
+`projects` são os projetos ativos de que a pessoa é membro, lidos do banco (não do token).
+`limits.projects` é o máximo de projetos por pessoa (`project.max_per_person`). Em `limits`,
 `booked_this_week_hours` e `fair_share` entram com as sessões (fase 3); até lá não vêm.
 
 ### `GET /v1/ides`
@@ -75,8 +76,39 @@ Encerra o projeto (qualquer membro). Corpo obrigatório `{ "confirm": "<slug>" }
 `422`). Recusa com `409 project_in_use` se houver sessão aberta, na fila ou agendada. Destrói a
 chave no OpenBao e depois os arquivos (sem a chave, o que sobrar já é ilegível). `202` com
 `{ "slug", "state" }`: `closed` quando tudo terminou, `closing` quando um passo falhou e a tarefa
-`close_projects` do worker termina depois. No fim, evento `project.closed` e e-mail
-`project_closed` para os membros. Um projeto em `closing` some das rotas de membro.
+`close_projects` do worker termina depois. Depois dos arquivos, apaga o grupo-espelho no
+authentik e revoga os convites pendentes. No fim, evento `project.closed` e e-mail
+`project_closed` para os membros. Um projeto em `closing` some das rotas de membro; o nome fica
+livre para um projeto novo quando chega a `closed`.
+
+### `POST /v1/projects`
+
+`{ "name": "Painel de vendas" }` (2 a 80 caracteres). Quem tem acesso ao Servidor cria; vira o
+primeiro membro. O identificador sai do nome (`painel-de-vendas`, ou `-2`, `-3`... se estiver em
+uso). Cria o grupo-espelho no authentik antes de gravar; recusa do authentik: `503`, nada fica.
+`422 project_limit` (com `limit`) quando a pessoa já está em `project.max_per_person` projetos.
+`201` com `{ "slug", "name" }`. Chave e pasta cifrada vêm pela tarefa `project_storage`.
+
+### `GET`, `POST /v1/projects/{slug}/invitations` e `DELETE .../{id}`
+
+Qualquer membro. `POST { "email" }`: `201` com `{ id, email, invited_by, created_at, expires_at,
+link }`, e o mesmo link vai por e-mail (`project_invite`). O link só aparece nessa resposta: o
+banco guarda o sha256 do token. Recusa (`422`): e-mail inválido, pessoa já membro, convite pendente
+para o mesmo e-mail, 20 pendentes no projeto, 20 convites da pessoa em 24 h. `GET` lista os
+pendentes (sem link); `DELETE` revoga (`204`).
+
+### `POST /v1/invitations/preview` e `POST /v1/invitations/accept`
+
+`{ "token" }` no corpo (no caminho ou na query, iria para os logs de acesso). Só a conta cujo
+e-mail é o convidado usa o convite (`403` para outra). Usado, revogado, vencido (7 dias) ou de
+projeto encerrado: `404 invitation_invalid`. `preview` devolve `{ project, invited_by, members,
+expires_at }`; `accept` põe a pessoa no projeto e no grupo-espelho (`422 project_limit` se ela já
+estiver no máximo) e devolve `{ "slug", "name" }`.
+
+### `POST /v1/projects/{slug}/leave`
+
+`204`. O último membro não sai (`422`: encerra o projeto); quem tem sessão aberta, na fila ou
+marcada no projeto também não (`409 project_in_use`).
 
 ### `GET /v1/projects/{slug}/files?path=dados`
 
@@ -354,9 +386,10 @@ arquivo.
 | `POST /admin/jobs/{id}/class` | `{ "job_class": "alta" \| "normal" \| "fundo" }`: QoS do job no Slurm (operador); auditado |
 | `GET/PUT /admin/settings` | as chaves editáveis de `admin_settings` (limites, inatividade, antecedência, folga, retenção, alerta de saída, `llm.window`); `PUT` parcial, conferido inteiro (mínimo ≤ padrão ≤ máximo, aviso antes do fim, antecedência ≥ um bloco); erro em `fields` por chave, sem ecoar o valor; auditado. `server.paused` e memória por núcleo não se editam aqui |
 | `GET/PUT /admin/classes` | `alta`, `normal`, `fundo`: prioridade e `max_cpus` (GrpTRES de CPU da QoS no Slurm; `null` = sem limite). `PUT { "limits": { "fundo": 4 } }`; auditado |
-| `GET /admin/projects` | projetos ativos: nome, tipo, membros, espaço usado, cota, classe e data de volta, internet, último uso, expiração, armazenamento pronto |
+| `GET /admin/projects` | projetos ativos: nome, tipo, membros (contagem e `people`: username e nome), espaço usado, cota, classe e data de volta, internet, último uso, expiração, armazenamento pronto |
 | `PUT /admin/projects/{slug}` | parcial: `quota_bytes` (vai primeiro ao `storage-gateway`; recusada lá, nada muda: `503`), `project_class` `alta` com `class_until` futuro (ou `normal`, que limpa a data), `expires_at` futuro (estender retenção), `internet_access` (plano, decisão 12.24; vale na próxima sessão); auditado |
 | `DELETE /admin/projects/{slug}` | `{ "confirm": "<slug>" }`: encerra o projeto como em `DELETE /v1/projects/{slug}`, com motivo `admin` |
+| `DELETE /admin/projects/{slug}/members/{username}` | tira a pessoa do projeto e do grupo-espelho; `422` se for o último membro (encerre o projeto), `409 project_in_use` se ela tiver sessão no projeto; auditado |
 | `PUT /admin/package-defaults/{runtime}` | `{ "packages": [...] }`: a lista padrão (`r`, `python`, `node`) de todo projeto sem lista própria; nomes validados como nas listas do projeto; auditada pela contagem (nomes como `data.table` parecem arquivo para a auditoria). A leitura é `GET /v1/package-defaults` |
 | `GET /admin/images` | as imagens dos IDEs que a plataforma roda (`IDE_IMAGES`, definido pelo Compose do INFRA com as mesmas tags) |
 | `GET /admin/clients`, `POST /admin/clients`, `PUT /admin/clients/{id}` | serviços externos: cadastro (`authentik_client_id`, nome, `slurm_account`), classe (`normal`, `fundo`), `weekly_hours`, `max_reservation_cpus`, `state` (`active`, `suspended`); auditado |

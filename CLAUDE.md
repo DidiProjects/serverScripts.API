@@ -15,8 +15,10 @@ regra **deste** repositório.
   esquemas de `/v1/admin/*`. Há teste que falha se um campo assim aparecer.
 - **Auditoria e logs não guardam nomes de arquivo.** Caminhos viram `sha256` do caminho
   (`path_hash`) mais tamanho. Nomes de arquivo podem ser sigilosos.
-- **Projetos não têm dono.** Todo membro tem o mesmo poder; ser membro é estar no grupo
-  `exec-proj-<slug>` do authentik. Só o admin encerra a sessão de outra pessoa.
+- **Projetos não têm dono.** Todo membro tem o mesmo poder; ser membro é estar em
+  `project_members`, nunca um grupo do token. O authentik tem só o grupo de acesso
+  (`serverscripts:user`) e os grupos-espelho `exec-proj-<slug>`, que só a API escreve. Só o admin
+  encerra a sessão de outra pessoa.
 - **Uma sessão por projeto.** A garantia é a *exclusion constraint* do banco, não um `if` no
   código.
 - **Toda chamada ao Slurm é feita como a pessoa da requisição** (JWT do Slurm gerado por chamada).

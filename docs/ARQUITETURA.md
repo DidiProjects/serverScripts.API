@@ -155,10 +155,20 @@ precisam com `Depends(require_member(project))`, `Depends(require_admin)` ou
 
 - A conta é achada pelo `preferred_username`; uid e gid vêm do LDAP (o mesmo que o `sssd` usa) e
   ficam em `people` (docs/DADOS.md).
-- **Membro de um projeto** = estar no grupo `exec-proj-<slug>` no authentik. A cada requisição, os
-  grupos do token dizem os projetos da pessoa; o worker também sincroniza `project_members` a cada
-  poucos minutos pela API do authentik, para e-mails e auditoria.
-- Todos os membros têm o mesmo poder (decisão 12.14).
+- **Usar o Servidor** = estar no grupo `serverscripts:user` (ou ser admin); sem ele, toda rota de
+  pessoa responde 403.
+- **Membro de um projeto** = estar em `project_members` (decisão de 2026-12-03). A cada requisição,
+  os projetos da pessoa são lidos do banco, então entrar ou sair vale na hora, sem novo login. Os
+  grupos `exec-proj-<slug>` no authentik são só espelho para o `sssd` do nó
+  (docs/INTEGRACOES.md, seção 4).
+- Quem tem acesso cria projetos, até `project.max_per_person`, e chama outras pessoas por convite
+  de e-mail: token aleatório de 256 bits, guardado só como sha256, de uso único, válido por 7 dias,
+  revogável, e aceito só pela conta com o e-mail convidado. O link vai no e-mail e aparece uma vez
+  para quem convidou; o token vai no corpo das requisições (`POST /v1/invitations/*`), nunca na
+  URL de uma chamada à API.
+- Todos os membros têm o mesmo poder (decisão 12.14): convidar, revogar, encerrar, sair. O último
+  membro não sai: encerra. Ninguém sai, nem é removido, com sessão sua aberta, na fila ou marcada
+  no projeto.
 
 ### 4.3 Admin
 
@@ -230,7 +240,7 @@ ganchos aceleram; a reconciliação garante.
 | `sync_repos` | 5 min | reaplica no `git-gateway` os vínculos de `project_repos` que ele não tem (ou tem em outro modo) |
 | `follow_batches` | 30 s | lotes de IA pelo job: `running`, `preempted` (job voltou para a fila), tempo de IA somado entre execuções (passou de `max_ai_minutes`: cancela, `timed_out`), fim (`done` com todas as respostas) |
 | `webhooks` | 30 s | `reservation.started` das reservas que começaram e entrega dos webhooks pendentes, assinados, com espera crescente |
-| `sync_members` | 5 min | membros dos grupos `exec-proj-*` no authentik → `project_members` e a conta `proj-<slug>` no Slurm, com os mesmos membros |
+| `reconcile_projects` | 5 min | recoloca o grupo-espelho `exec-proj-<slug>` no authentik e a conta `proj-<slug>` no Slurm com exatamente os membros do banco |
 | `ingest_egress` | contínuo | consome os registros da camada de saída; alerta de volume (seção 9) |
 | `retention` | 1 h | aviso `retention.warn_days` antes de `expires_at`, um por data (`retention_warned_at`); na data, encerra como um membro faria (chave, depois arquivos), com motivo `retention`, salvo se houver sessão aberta, na fila ou agendada. Uma sessão que começa ou termina empurra `expires_at` para `agora + retention.days` e limpa o aviso |
 | `usage_report` | 1 min | uso real das sessões encerradas (`slurmdbd`: tempo de CPU / tempo decorrido, pico de memória dos passos) gravado em `sessions` para o "pediu 16 GB, usou 2"; tenta por 24 h, até a contabilidade ter o job |

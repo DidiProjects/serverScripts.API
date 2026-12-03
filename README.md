@@ -57,7 +57,7 @@ banco de desenvolvimento.
 A imagem de produção também sobe localmente: `docker compose -f compose.dev.yml --profile api up -d --build`
 (API em `127.0.0.1:8010`).
 
-Tarefas periódicas: `python -m app.worker` (`sync_members` hoje). Chega num próximo PR: `.env.example`.
+Tarefas periódicas: `python -m app.worker` (`reconcile_projects`, armazenamento, retenção, sessões). Chega num próximo PR: `.env.example`.
 
 Em desenvolvimento, Slurm, JupyterHub, `storage-gateway`, OpenBao e authentik são **dublês**
 (`tests/fakes/`), ligados por `INTEGRATIONS_MODE=fake`. A integração com os serviços reais é
