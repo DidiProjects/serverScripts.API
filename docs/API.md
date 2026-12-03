@@ -91,12 +91,23 @@ uso). Cria o grupo-espelho no authentik antes de gravar; recusa do authentik: `5
 
 ### `GET`, `POST /v1/projects/{slug}/invitations` e `DELETE .../{id}`
 
-Qualquer membro. `POST { "email" }`: `201` com `{ id, email, invited_by, created_at, expires_at,
-link }`, e o mesmo link vai por e-mail (`project_invite`). O link só aparece nessa resposta: o
-banco guarda o sha256 do token. Recusa (`422`): e-mail inválido, pessoa já membro, convite pendente
+Qualquer membro. `POST { "email" }` ou `POST { "username" }` (um dos dois). Por e-mail: `201` com
+`{ id, email, username: null, invited_by, created_at, expires_at, link }`, e o mesmo link vai por
+e-mail (`project_invite`); vale 7 dias; o link só aparece nessa resposta (o banco guarda o sha256
+do token). Por usuário (alguém pode não ter e-mail): sem link nem e-mail, `link: null`; vale 2
+dias; a pessoa recebe o evento `invitation.received` e responde na plataforma (`GET
+/v1/invitations`). Usuário sem conta ativa no authentik: `422` com `fields.username: unknown`. Recusa (`422`): e-mail inválido, pessoa já membro, convite pendente
 para o mesmo e-mail, 20 pendentes no projeto, 20 convites da pessoa em 24 h; `fields.email` diz
-qual (`invalid`, `member`, `pending`, `too_many`, `daily_limit`). `GET` lista os
+qual (`invalid`, `member`, `pending`, `too_many`, `daily_limit`), em `fields.email` ou
+`fields.username`. `GET` lista os
 pendentes (sem link); `DELETE` revoga (`204`).
+
+### `GET /v1/invitations`, `POST /v1/invitations/{id}/accept` e `.../decline`
+
+A caixa de convites da pessoa: os abertos para o username dela ou para o e-mail dela, de projetos
+ativos, com `{ id, project, invited_by, expires_at }`. Vencido, aceito, recusado ou revogado some.
+`accept` põe a pessoa no projeto como o link faria e devolve `{ "slug", "name" }`; `decline`
+responde `204`. Convite de outra pessoa: `404 invitation_invalid`, como um que não existe.
 
 ### `POST /v1/invitations/preview` e `POST /v1/invitations/accept`
 

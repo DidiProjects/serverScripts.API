@@ -63,18 +63,23 @@ CREATE TABLE project_members (
     PRIMARY KEY (project_id, person_id)
 );
 
--- Convites por e-mail (decisão de 2026-12-03): só o sha256 do token; uso único, 7 dias, revogável
+-- Convites (decisão de 2026-12-03), por e-mail (link: só o sha256 do token; 7 dias) ou por
+-- usuário (respondido na plataforma; 2 dias); uso único, revogável
 CREATE TABLE project_invitations (
     id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     project_id   UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-    email        TEXT NOT NULL CHECK (email = lower(email)),
-    token_hash   TEXT NOT NULL UNIQUE,
+    email        TEXT CHECK (email = lower(email)),
+    username     TEXT,
+    token_hash   TEXT UNIQUE,                    -- só nos convites por e-mail
     invited_by   UUID REFERENCES people(id),
     created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
     expires_at   TIMESTAMPTZ NOT NULL,
     accepted_at  TIMESTAMPTZ,
     accepted_by  UUID REFERENCES people(id),
-    revoked_at   TIMESTAMPTZ
+    revoked_at   TIMESTAMPTZ,
+    declined_at  TIMESTAMPTZ,
+    CHECK ((email IS NULL) <> (username IS NULL)),
+    CHECK ((token_hash IS NULL) = (email IS NULL))
 );
 
 -- Listas de pacotes: padrão por runtime (project_id NULL) e ajuste por projeto

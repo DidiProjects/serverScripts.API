@@ -63,20 +63,31 @@ class ProjectRef(BaseModel):
 
 
 class InvitationCreate(BaseModel):
-    email: str = Field(max_length=254)
+    """One of them: an e-mail (a link goes to it) or a username (answered in the platform)."""
+
+    email: str | None = Field(default=None, max_length=254)
+    username: str | None = Field(default=None, max_length=150)
 
 
 class Invitation(BaseModel):
     id: uuid.UUID
-    email: str
+    email: str | None
+    username: str | None
     invited_by: str | None
     created_at: datetime
     expires_at: datetime
 
 
 class InvitationSent(Invitation):
-    # Shown only in this answer: the database keeps the token's hash alone.
-    link: str
+    # An e-mail invitation's link, shown only in this answer: the database keeps the token's hash.
+    link: str | None
+
+
+class InvitationReceived(BaseModel):
+    id: uuid.UUID
+    project: str
+    invited_by: str | None
+    expires_at: datetime
 
 
 class InvitationToken(BaseModel):

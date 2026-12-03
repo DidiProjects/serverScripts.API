@@ -21,6 +21,7 @@ from app.domain.schemas.projects import (
     Invitation,
     InvitationCreate,
     InvitationPreview,
+    InvitationReceived,
     InvitationSent,
     InvitationToken,
     Lock,
@@ -94,8 +95,9 @@ async def pending_invitations(project: MemberProject, service: Projects) -> list
 async def invite(
     body: InvitationCreate, project: MemberProject, person: CurrentPerson, service: Projects
 ) -> InvitationSent:
-    """Any member. The e-mail gets the link; the answer shows it once, to share by hand."""
-    invitation, link = await service.invite(person, project, body.email)
+    """Any member, to an e-mail (it gets the link; the answer shows it once, to share by hand) or
+    to a username (they answer it in the platform)."""
+    invitation, link = await service.invite(person, project, email=body.email, username=body.username)
     return InvitationSent(**vars(invitation), link=link)
 
 
@@ -110,6 +112,23 @@ async def revoke_invitation(
 async def leave(project: MemberProject, person: CurrentPerson, service: Projects) -> None:
     """Not the last member (who closes the project instead), nor with a session of theirs in it."""
     await service.leave(person, project)
+
+
+@invitations.get("")
+async def my_invitations(person: CurrentPerson, service: Projects) -> list[InvitationReceived]:
+    """Open invitations to the person, by username or by their e-mail."""
+    return [InvitationReceived(**vars(i)) for i in await service.inbox(person)]
+
+
+@invitations.post("/{invitation_id}/accept")
+async def accept_received(invitation_id: uuid.UUID, person: CurrentPerson, service: Projects) -> ProjectRef:
+    project = await service.respond(person, invitation_id, accept=True)
+    return ProjectRef(slug=project.slug, name=project.name)
+
+
+@invitations.post("/{invitation_id}/decline", status_code=204)
+async def decline_received(invitation_id: uuid.UUID, person: CurrentPerson, service: Projects) -> None:
+    await service.respond(person, invitation_id, accept=False)
 
 
 # The token goes in the body: a path or query would put it in access logs.

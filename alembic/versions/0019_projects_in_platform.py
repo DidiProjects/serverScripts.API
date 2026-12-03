@@ -6,7 +6,8 @@ for the node's sssd.
 - A slug is unique among projects not closed: once closed (files, key and group gone), the name
   can be used again.
 - people.authentik_pk: the person's user in authentik, to keep the mirror group's members.
-- project_invitations: only the token's sha256 is kept; one use, until it expires or is revoked.
+- project_invitations, to an e-mail (a link; only the token's sha256 is kept) or to a username
+  (answered in the platform, no link); one use, until accepted, declined, revoked or expired.
 - admin_settings project.max_per_person: projects a person may be a member of.
 
 Revision ID: 0019
@@ -30,16 +31,22 @@ def upgrade() -> None:
         CREATE TABLE project_invitations (
             id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
             project_id   UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-            email        TEXT NOT NULL CHECK (email = lower(email)),
-            token_hash   TEXT NOT NULL UNIQUE,
+            email        TEXT CHECK (email = lower(email)),
+            username     TEXT,
+            token_hash   TEXT UNIQUE,
             invited_by   UUID REFERENCES people(id),
             created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
             expires_at   TIMESTAMPTZ NOT NULL,
             accepted_at  TIMESTAMPTZ,
             accepted_by  UUID REFERENCES people(id),
-            revoked_at   TIMESTAMPTZ
+            revoked_at   TIMESTAMPTZ,
+            declined_at  TIMESTAMPTZ,
+            -- One of them, and a link (token) only for an e-mail.
+            CHECK ((email IS NULL) <> (username IS NULL)),
+            CHECK ((token_hash IS NULL) = (email IS NULL))
         )
     """)
+    op.execute("CREATE INDEX project_invitations_username ON project_invitations (username)")
     op.execute("CREATE INDEX project_invitations_project ON project_invitations (project_id)")
     op.execute(
         "INSERT INTO admin_settings (key, value) VALUES ('project.max_per_person', '3'::jsonb) "

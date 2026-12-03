@@ -9,9 +9,14 @@ here and the worker's reconcile_projects puts it back if it drifts, with the Slu
 proj-<slug>. A change reaches authentik before it is committed here: if authentik refuses, nothing
 changed.
 
-Invitations: a random token (256 bits) of which only the sha256 is kept, shown once as a link to
-whoever invited and sent to the e-mail. It is used once, by a signed-in person whose e-mail is the
-invited one, within INVITE_DAYS, and can be revoked. Every outcome is audited, never the e-mail."""
+Invitations go to an e-mail or to a username, and are used once:
+- to an e-mail: a random token (256 bits) of which only the sha256 is kept, shown once as a link to
+  whoever invited and sent to the e-mail; accepted through the link by the signed-in account with
+  that e-mail, within INVITE_DAYS (the e-mail may take a while to be read);
+- to a username (someone may have no e-mail): no link; the person sees it in the platform and
+  accepts or declines it, within USER_INVITE_DAYS, after which it is gone.
+Open invitations to a person, by username or by their e-mail, are their inbox (GET /v1/invitations).
+Any can be revoked by a member. Every outcome is audited, never the e-mail or the username."""
 
 import hashlib
 import re
@@ -51,10 +56,12 @@ from app.services.notifications import Notifier
 log = get_logger(__name__)
 
 INVITE_DAYS = 7
+USER_INVITE_DAYS = 2
 # Per person and day, and pending per project: enough for a team, too few to spam anyone.
 INVITES_PER_DAY = 20
 PENDING_PER_PROJECT = 20
 _EMAIL = re.compile(r"^[^@\s]{1,64}@[^@\s]+\.[^@\s]{2,}$")
+_USERNAME = re.compile(r"^[\w.@+-]{1,150}$")
 _NAME_MAX = 80
 
 
@@ -72,9 +79,20 @@ def slug_of(name: str) -> str:
 @dataclass(frozen=True)
 class Invitation:
     id: uuid.UUID
-    email: str
+    email: str | None
+    username: str | None
     invited_by: str | None
     created_at: datetime
+    expires_at: datetime
+
+
+@dataclass(frozen=True)
+class Received:
+    """An open invitation in its person's inbox."""
+
+    id: uuid.UUID
+    project: str
+    invited_by: str | None
     expires_at: datetime
 
 
@@ -232,37 +250,69 @@ class ProjectService:
     # --- invitations ------------------------------------------------------------------------
 
     async def invite(
-        self, person: Person, project: ProjectRow, email: str, now: datetime | None = None
-    ) -> tuple[Invitation, str]:
-        """A new invitation and its link, shown only now."""
+        self,
+        person: Person,
+        project: ProjectRow,
+        email: str | None = None,
+        username: str | None = None,
+        now: datetime | None = None,
+    ) -> tuple[Invitation, str | None]:
+        """A new invitation, to an e-mail (with its link, shown only now) or to a username."""
         now = now or datetime.now(UTC)
-        if not self.web_url.startswith("https://"):
-            raise PlatformUnavailable("Os convites ainda não estão configurados na plataforma.")
-        email = email.strip().lower()
-        if not _EMAIL.match(email) or len(email) > 254:
-            raise InvalidRequest("Informe um e-mail válido.", fields={"email": "invalid"})
+        if (email is None) == (username is None):
+            raise InvalidRequest("Convide por e-mail ou por usuário.", fields={"email": "invalid"})
+        field = "email" if email is not None else "username"
         row = await self._person(person)
         project_id, slug, name = project.id, project.slug, project.name
         members = await self.projects.members(project_id)
-        if any((m.email or "").lower() == email for m in members):
-            raise InvalidRequest("Essa pessoa já está no projeto.", fields={"email": "member"})
-        if await self.invitations.pending_for(project_id, email, now):
+        if email is not None:
+            if not self.web_url.startswith("https://"):
+                raise PlatformUnavailable(
+                    "Os convites por e-mail ainda não estão configurados na plataforma."
+                )
+            email = email.strip().lower()
+            if not _EMAIL.match(email) or len(email) > 254:
+                raise InvalidRequest("Informe um e-mail válido.", fields={field: "invalid"})
+            member = any((m.email or "").lower() == email for m in members)
+        else:
+            username = username.strip()
+            if not _USERNAME.match(username):
+                raise InvalidRequest("Informe um usuário válido.", fields={field: "invalid"})
+            member = any(m.username == username for m in members)
+        if member:
+            raise InvalidRequest("Essa pessoa já está no projeto.", fields={field: "member"})
+        if await self.invitations.pending_for(project_id, now, email=email, username=username):
             raise InvalidRequest(
-                "Já há um convite pendente para esse e-mail. Cancele-o para enviar outro.",
-                fields={"email": "pending"},
+                "Já há um convite pendente para essa pessoa. Cancele-o para enviar outro.",
+                fields={field: "pending"},
             )
         if len(await self.invitations.pending(project_id, now)) >= PENDING_PER_PROJECT:
             raise InvalidRequest(
-                f"O projeto já tem {PENDING_PER_PROJECT} convites pendentes.", fields={"email": "too_many"}
+                f"O projeto já tem {PENDING_PER_PROJECT} convites pendentes.", fields={field: "too_many"}
             )
         if await self.invitations.sent_since(row.id, now - timedelta(days=1)) >= INVITES_PER_DAY:
             raise InvalidRequest(
                 f"Limite de {INVITES_PER_DAY} convites por dia atingido; tente amanhã.",
-                fields={"email": "daily_limit"},
+                fields={field: "daily_limit"},
             )
-        token = secrets.token_urlsafe(32)
+        if username is not None:
+            try:
+                user = await self.authentik.user(username)
+            except AuthentikError:
+                raise PlatformUnavailable(
+                    "O cadastro de contas não respondeu agora; tente de novo."
+                ) from None
+            if user is None or not user.is_active:
+                raise InvalidRequest("Não há conta com esse usuário.", fields={field: "unknown"})
+        token = secrets.token_urlsafe(32) if email is not None else None
+        days = INVITE_DAYS if email is not None else USER_INVITE_DAYS
         created = await self.invitations.create(
-            project_id, email, token_hash(token), row.id, now + timedelta(days=INVITE_DAYS)
+            project_id,
+            row.id,
+            now + timedelta(days=days),
+            email=email,
+            username=username,
+            token_hash=token_hash(token) if token else None,
         )
         await self.audit.record(
             Actor("person", row.id),
@@ -270,13 +320,33 @@ class ProjectService:
             project_id=project_id,
             target_kind="invitation",
             target_ref=str(created.id),
+            details={"to": field},
         )
-        await self.db.commit()
-        link = f"{self.web_url}/convite#{token}"
         by = row.display_name or row.username
-        await self.notifier.email(email, "project_invite", project=name, by=by, link=link, days=INVITE_DAYS)
-        log.info("invitation sent", extra={"project": slug})
+        if username is not None:
+            await self.notifier.event(
+                {"person": username}, "invitation.received", {"project": name, "by": by}
+            )
+        await self.db.commit()
+        link = None
+        if token:
+            link = f"{self.web_url}/convite#{token}"
+            await self.notifier.email(email, "project_invite", project=name, by=by, link=link, days=days)
+        log.info("invitation sent", extra={"project": slug, "to": field})
         return _invitation(created, by), link
+
+    async def inbox(self, person: Person, now: datetime | None = None) -> list[Received]:
+        now = now or datetime.now(UTC)
+        email = (person.email or "").strip().lower() or None
+        return [
+            Received(
+                id=invitation.id,
+                project=project.name,
+                invited_by=(by.display_name or by.username) if by else None,
+                expires_at=invitation.expires_at,
+            )
+            for invitation, project, by in await self.invitations.inbox(person.username, email, now)
+        ]
 
     async def pending(self, project: ProjectRow, now: datetime | None = None) -> list[Invitation]:
         now = now or datetime.now(UTC)
@@ -299,23 +369,51 @@ class ProjectService:
         )
         await self.db.commit()
 
-    async def _usable(self, person: Person, token: str, now: datetime):
-        found = await self.invitations.by_hash(token_hash(token)) if token else None
+    @staticmethod
+    def _check(person: Person, found, now: datetime):
+        """An open invitation of an active project, addressed to this person; else why not."""
         if found is None:
             raise InvitationInvalid("Convite inválido, usado ou vencido.")
         invitation, project, by = found
         if (
             invitation.accepted_at is not None
+            or invitation.declined_at is not None
             or invitation.revoked_at is not None
             or invitation.expires_at <= now
             or project.state != "active"
         ):
             raise InvitationInvalid("Convite inválido, usado ou vencido.")
-        if (person.email or "").strip().lower() != invitation.email:
+        if invitation.username is not None:
+            if invitation.username != person.username:
+                raise InvitationInvalid("Convite inválido, usado ou vencido.")
+        elif (person.email or "").strip().lower() != invitation.email:
             raise InvitationOtherEmail(
                 "Este convite foi enviado para outro e-mail. Entre com a conta desse e-mail."
             )
         return invitation, project, by
+
+    async def _usable(self, person: Person, token: str, now: datetime):
+        return self._check(person, await self.invitations.by_hash(token_hash(token)) if token else None, now)
+
+    async def respond(
+        self, person: Person, invitation_id: uuid.UUID, accept: bool, now: datetime | None = None
+    ) -> ProjectRow | None:
+        """An invitation in the person's inbox, accepted (the project) or declined (None)."""
+        now = now or datetime.now(UTC)
+        invitation, project, _ = self._check(person, await self.invitations.by_id(invitation_id), now)
+        if accept:
+            return await self._join(person, invitation, project, now)
+        project_id, row = project.id, await self.people.by_username(person.username)
+        await self.invitations.decline(invitation_id, now)
+        await self.audit.record(
+            Actor("person", row.id if row else None),
+            "project.invite_declined",
+            project_id=project_id,
+            target_kind="invitation",
+            target_ref=str(invitation_id),
+        )
+        await self.db.commit()
+        return None
 
     async def preview(self, person: Person, token: str, now: datetime | None = None) -> Preview:
         now = now or datetime.now(UTC)
@@ -333,6 +431,9 @@ class ProjectService:
     async def accept(self, person: Person, token: str, now: datetime | None = None) -> ProjectRow:
         now = now or datetime.now(UTC)
         invitation, project, _ = await self._usable(person, token, now)
+        return await self._join(person, invitation, project, now)
+
+    async def _join(self, person: Person, invitation, project: ProjectRow, now: datetime) -> ProjectRow:
         invitation_id, project_id, slug, group_pk = (
             invitation.id,
             project.id,
@@ -428,5 +529,10 @@ class ProjectService:
 
 def _invitation(row: ProjectInvitationRow, by: str | None) -> Invitation:
     return Invitation(
-        id=row.id, email=row.email, invited_by=by, created_at=row.created_at, expires_at=row.expires_at
+        id=row.id,
+        email=row.email,
+        username=row.username,
+        invited_by=by,
+        created_at=row.created_at,
+        expires_at=row.expires_at,
     )

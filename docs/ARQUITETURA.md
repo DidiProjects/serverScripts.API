@@ -161,11 +161,13 @@ precisam com `Depends(require_member(project))`, `Depends(require_admin)` ou
   os projetos da pessoa são lidos do banco, então entrar ou sair vale na hora, sem novo login. Os
   grupos `exec-proj-<slug>` no authentik são só espelho para o `sssd` do nó
   (docs/INTEGRACOES.md, seção 4).
-- Quem tem acesso cria projetos, até `project.max_per_person`, e chama outras pessoas por convite
-  de e-mail: token aleatório de 256 bits, guardado só como sha256, de uso único, válido por 7 dias,
-  revogável, e aceito só pela conta com o e-mail convidado. O link vai no e-mail e aparece uma vez
-  para quem convidou; o token vai no corpo das requisições (`POST /v1/invitations/*`), nunca na
-  URL de uma chamada à API.
+- Quem tem acesso cria projetos, até `project.max_per_person`, e chama outras pessoas por convite,
+  de uso único e revogável:
+  - por e-mail: token aleatório de 256 bits, guardado só como sha256, válido por 7 dias, aceito só
+    pela conta com o e-mail convidado. O link vai no e-mail e aparece uma vez para quem convidou; o
+    token vai no corpo das requisições (`POST /v1/invitations/*`), nunca na URL de uma chamada à API;
+  - por usuário (alguém pode não ter e-mail): sem link; válido por 2 dias, aparece na caixa de
+    convites da pessoa (`GET /v1/invitations`), que aceita ou recusa.
 - Todos os membros têm o mesmo poder (decisão 12.14): convidar, revogar, encerrar, sair. O último
   membro não sai: encerra. Ninguém sai, nem é removido, com sessão sua aberta, na fila ou marcada
   no projeto.

@@ -224,3 +224,79 @@ async def test_a_closed_project_frees_its_name_and_its_group(client, people, aut
     assert late.json()["code"] == "invitation_invalid"
     again = await create(client)
     assert (again.status_code, again.json()["slug"]) == (201, slug)
+
+
+async def test_invite_by_username_shows_in_the_inbox_for_two_days(client, people, authentik, db_sessions):
+    slug = (await create(client)).json()["slug"]
+    unknown = await client.post(
+        f"/v1/projects/{slug}/invitations", json={"username": "ninguem"}, headers=bearer("marina")
+    )
+    assert (unknown.status_code, unknown.json()["fields"]) == (422, {"username": "unknown"})
+    sent = await client.post(
+        f"/v1/projects/{slug}/invitations", json={"username": "bruno"}, headers=bearer("marina")
+    )
+    assert sent.status_code == 201, sent.text
+    body = sent.json()
+    assert (body["username"], body["email"], body["link"]) == ("bruno", None, None)
+    left = datetime.fromisoformat(body["expires_at"]) - datetime.now(UTC)
+    assert timedelta(days=1, hours=23) < left <= timedelta(days=2)
+
+    inbox = (await client.get("/v1/invitations", headers=bearer("bruno"))).json()
+    assert [(i["project"], i["invited_by"]) for i in inbox] == [("Painel de Vendas", "Marina")]
+    assert (await client.get("/v1/invitations", headers=bearer("caio"))).json() == []
+    # Only its person answers it.
+    other = await client.post(f"/v1/invitations/{inbox[0]['id']}/accept", headers=bearer("caio"))
+    assert (other.status_code, other.json()["code"]) == (404, "invitation_invalid")
+
+    declined = await client.post(f"/v1/invitations/{inbox[0]['id']}/decline", headers=bearer("bruno"))
+    assert declined.status_code == 204
+    assert (await client.get("/v1/invitations", headers=bearer("bruno"))).json() == []
+    again = await client.post(f"/v1/invitations/{inbox[0]['id']}/accept", headers=bearer("bruno"))
+    assert again.json()["code"] == "invitation_invalid"
+
+    await client.post(
+        f"/v1/projects/{slug}/invitations", json={"username": "bruno"}, headers=bearer("marina")
+    )
+    second = (await client.get("/v1/invitations", headers=bearer("bruno"))).json()[0]
+    joined = await client.post(f"/v1/invitations/{second['id']}/accept", headers=bearer("bruno"))
+    assert joined.json() == {"slug": slug, "name": "Painel de Vendas"}
+    assert authentik.members[authentik.named(f"exec-proj-{slug}").pk] == {MARINA.pk, BRUNO.pk}
+    member = await client.post(
+        f"/v1/projects/{slug}/invitations", json={"username": "bruno"}, headers=bearer("marina")
+    )
+    assert member.json()["fields"] == {"username": "member"}
+
+
+async def test_an_expired_username_invitation_is_gone(client, people, db_sessions):
+    slug = (await create(client)).json()["slug"]
+    await client.post(
+        f"/v1/projects/{slug}/invitations", json={"username": "bruno"}, headers=bearer("marina")
+    )
+    async with db_sessions() as db:
+        await db.execute(
+            text("UPDATE project_invitations SET expires_at = :past"),
+            {"past": datetime.now(UTC) - timedelta(seconds=1)},
+        )
+        await db.commit()
+    assert (await client.get("/v1/invitations", headers=bearer("bruno"))).json() == []
+    pending = (await client.get(f"/v1/projects/{slug}/invitations", headers=bearer("marina"))).json()
+    assert pending == []
+
+
+async def test_an_e_mail_invitation_also_waits_in_the_inbox(client, people):
+    slug = (await create(client)).json()["slug"]
+    await invite(client, slug)
+    inbox = (await client.get("/v1/invitations", headers=bearer("bruno"))).json()
+    assert len(inbox) == 1
+    assert (
+        await client.post(f"/v1/invitations/{inbox[0]['id']}/accept", headers=bearer("bruno"))
+    ).status_code == 200
+    assert (
+        await client.post("/v1/projects/x/invitations", json={}, headers=bearer("marina"))
+    ).status_code == 404
+    both = await client.post(
+        f"/v1/projects/{slug}/invitations",
+        json={"email": "a@b.co", "username": "caio"},
+        headers=bearer("marina"),
+    )
+    assert both.status_code == 422
