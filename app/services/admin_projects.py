@@ -9,7 +9,7 @@ from app.core.errors import InvalidRequest, NotFound, PlatformUnavailable
 from app.core.logging import get_logger
 from app.core.principal import Person
 from app.domain.packages import invalid_names, normalized
-from app.domain.schemas.admin import AdminProject, ProjectChange
+from app.domain.schemas.admin import AdminMember, AdminProject, ProjectChange
 from app.integrations.storage_gateway.port import GatewayRefused, StorageGateway
 from app.repositories.packages import PackageListRepository
 from app.repositories.people import PeopleRepository
@@ -35,7 +35,11 @@ class AdminProjects:
         self.gateway = gateway
 
     async def list(self) -> list[AdminProject]:
-        return [_view(project, members) for project, members in await self.projects.all_active()]
+        """Every active project with its members (who, never what they hold)."""
+        return [
+            _view(project, members, await self.projects.members(project.id))
+            for project, members in await self.projects.all_active()
+        ]
 
     async def change(
         self, admin: Person, slug: str, change: ProjectChange, now: datetime | None = None
@@ -94,7 +98,7 @@ class AdminProjects:
         await self.projects.db.commit()
         for found, members in await self.projects.all_active():
             if found.id == project_id:
-                return _view(found, members)
+                return _view(found, members, await self.projects.members(project_id))
         raise NotFound()
 
     async def replace_default_list(
@@ -117,12 +121,13 @@ class AdminProjects:
         return await self.packages.lists(None)
 
 
-def _view(project, members: int) -> AdminProject:
+def _view(project, members: int, people=()) -> AdminProject:
     return AdminProject(
         slug=project.slug,
         name=project.name,
         kind=project.kind,
         members=members,
+        people=[AdminMember(username=p.username, display_name=p.display_name) for p in people],
         used_bytes=project.used_bytes,
         quota_bytes=project.quota_bytes,
         project_class=project.project_class,

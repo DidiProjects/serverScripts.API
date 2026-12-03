@@ -8,7 +8,7 @@ from sqlalchemy import text
 
 from tests.conftest import bearer
 
-ANA = ("ana", ["exec-proj-painel"])
+ANA = ("ana", [])
 ASK = {"project": "painel", "ide": "jupyter", "cpus": 2, "hours": 2, "mode": "asap"}
 
 
@@ -56,8 +56,11 @@ async def test_one_mail_per_half_hour_gained(client, fakes, project, mailer, db_
     assert events == ["true", "true", "true", "true", "false"]
 
 
-async def test_no_mail_without_an_address(client, fakes, project, mailer):
+async def test_no_mail_without_an_address(client, fakes, project, mailer, db_sessions):
     hub, slurm = fakes
+    async with db_sessions() as db:
+        await db.execute(text("UPDATE people SET email = NULL"))
+        await db.commit()
     session = (await client.post("/v1/sessions", json=ASK, headers=bearer(*ANA))).json()
     job_id = hub.servers[("ana", "painel")].job_id
     first = datetime.now(UTC) + timedelta(hours=3)

@@ -9,8 +9,8 @@ from app.integrations.slurm.port import Reservation
 from app.services.sessions import build_session_service, start_scheduled
 from tests.conftest import bearer
 
-ANA = ("ana", ["exec-proj-painel"])
-BIA = ("bia", ["exec-proj-painel"])
+ANA = ("ana", [])
+BIA = ("bia", [])
 SLOT = timedelta(minutes=30)
 
 

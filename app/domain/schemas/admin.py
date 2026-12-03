@@ -82,11 +82,17 @@ class SettingsView(BaseModel):
     settings: dict[str, Any]
 
 
+class AdminMember(BaseModel):
+    username: str
+    display_name: str | None
+
+
 class AdminProject(BaseModel):
     slug: str
     name: str
     kind: str
     members: int
+    people: list[AdminMember] = []
     used_bytes: int
     quota_bytes: int
     project_class: str

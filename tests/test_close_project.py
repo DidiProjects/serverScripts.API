@@ -12,7 +12,7 @@ from app.services.notifications import Notifier
 from app.services.project_close import ProjectClosing, close_projects
 from tests.conftest import ADMIN_GROUP, bearer
 
-ANA = ("ana", ["exec-proj-painel"])
+ANA = ("ana", [])
 ADMIN = {"username": "root", "groups": [ADMIN_GROUP], "mfa": True}
 
 
@@ -24,7 +24,7 @@ async def with_storage(db_sessions, storage, key_store):
         await db.execute(
             text(
                 "INSERT INTO project_members (project_id, person_id) "
-                "SELECT p.id, pe.id FROM projects p, people pe WHERE p.slug = 'painel'"
+                "SELECT p.id, pe.id FROM projects p, people pe WHERE p.slug = 'painel' ON CONFLICT DO NOTHING"
             )
         )
         await db.commit()

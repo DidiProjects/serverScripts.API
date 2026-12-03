@@ -1,47 +1,37 @@
-"""sync_members and GET /v1/projects/{slug} (roadmap 1.2)."""
-
-from datetime import UTC, datetime
+"""The mirror of projects outside the database (reconcile_projects), the ids the LDAP provider
+gives, the authentik client and GET /v1/projects/{slug}."""
 
 import httpx
 from sqlalchemy import text
 
+from app.core.principal import Person
 from app.integrations.authentik.client import AuthentikClient
-from app.integrations.authentik.port import AuthentikGroup, AuthentikUser
-from app.repositories.people import PeopleRepository
+from app.integrations.authentik.port import AuthentikError, AuthentikGroup, AuthentikUser
 from app.repositories.projects import ProjectRepository
-from app.repositories.settings import SettingsRepository
-from app.services.members import IdNumbering, MemberSync
+from app.services.members import IdNumbering, ProjectReconcile
 from app.worker import Task, run_once
-from tests.conftest import bearer
+from tests.conftest import add_member, bearer, project_service
 from tests.fakes.authentik import FakeAuthentik
 from tests.fakes.slurm import FakeSlurm
 
 NUMBERING = IdNumbering(uid_start=10000, gid_start=20000)
-NOW = datetime(2026, 11, 27, 12, 0, tzinfo=UTC)
-
 MARINA = AuthentikUser(pk=1, username="marina", name="Marina", email="marina@example.org")
 BRUNO = AuthentikUser(pk=2, username="bruno", name="Bruno", email="bruno@example.org")
 CAIO = AuthentikUser(pk=3, username="caio", name="Caio", attributes={"uidNumber": 15000, "gidNumber": 15000})
-GONE = AuthentikUser(pk=4, username="gone", is_active=False)
 
 
-async def sync(db_sessions, authentik, slurm=None):
+def person(user: AuthentikUser) -> Person:
+    return Person(user.username, user.name, user.email, is_user=True)
+
+
+async def create(db_sessions, authentik, user=MARINA, name="Painel de vendas", slurm=None):
     async with db_sessions() as db:
-        result = await MemberSync(
-            authentik,
-            ProjectRepository(db),
-            PeopleRepository(db),
-            SettingsRepository(db),
-            NUMBERING,
-            slurm or FakeSlurm(),
-        ).run(NOW)
-        await db.commit()
-    return result
+        return (await project_service(db, authentik, slurm).create(person(user), name)).slug
 
 
-async def rows(db_sessions, sql, **params):
+async def reconcile(db_sessions, authentik, slurm):
     async with db_sessions() as db:
-        return (await db.execute(text(sql), params)).all()
+        return await ProjectReconcile(authentik, ProjectRepository(db), slurm).run()
 
 
 def test_ids_follow_the_ldap_provider():
@@ -55,88 +45,42 @@ def test_ids_follow_the_ldap_provider():
     )
 
 
-async def test_groups_become_projects_people_and_members(db_sessions):
-    authentik = FakeAuthentik(
-        [
-            AuthentikGroup(
-                "exec-proj-painel-vendas", 1, {"name": "Painel de vendas regional"}, (MARINA, BRUNO, GONE)
-            ),
-            AuthentikGroup("exec-proj-tese", 2, {}, (CAIO,)),
-            AuthentikGroup("exec-proj-Bad_Slug", 3, {}, (MARINA,)),
-            AuthentikGroup("serverscripts:admin", 4, {}, (BRUNO,)),
-        ]
-    )
-    result = await sync(db_sessions, authentik)
-    assert (result.projects_seen, result.projects_created, result.people, result.skipped_groups) == (
-        2,
-        2,
-        3,
-        1,
-    )
-    projects = await rows(db_sessions, "SELECT slug, name, kind, gid, expires_at FROM projects ORDER BY slug")
-    assert [p[:4] for p in projects] == [
-        ("painel-vendas", "Painel de vendas regional", "team", 20001),
-        ("tese", "tese", "individual", 20002),
-    ]
-    assert projects[0][4] == datetime(2026, 12, 27, 12, 0, tzinfo=UTC)
-    people = await rows(db_sessions, "SELECT username, uid, gid FROM people ORDER BY username")
-    assert people == [("bruno", 10002, 10002), ("caio", 15000, 15000), ("marina", 10001, 10001)]
-    members = await rows(
-        db_sessions,
-        "SELECT p.slug, pe.username FROM project_members m JOIN projects p ON p.id = m.project_id "
-        "JOIN people pe ON pe.id = m.person_id ORDER BY 1, 2",
-    )
-    assert members == [("painel-vendas", "bruno"), ("painel-vendas", "marina"), ("tese", "caio")]
+async def test_reconcile_puts_the_mirror_group_and_the_slurm_account_back(db_sessions):
+    authentik, slurm = FakeAuthentik([MARINA, BRUNO]), FakeSlurm()
+    slug = await create(db_sessions, authentik, slurm=slurm)
+    group = authentik.named(f"exec-proj-{slug}")
+    # Someone changed the group by hand in authentik, and Slurm lost the association.
+    authentik.members[group.pk] = {BRUNO.pk}
+    slurm.accounts[f"proj-{slug}"] = set()
+
+    result = await reconcile(db_sessions, authentik, slurm)
+
+    assert (result.projects, result.added, result.removed, result.failures) == (1, 1, 1, 0)
+    assert authentik.members[group.pk] == {MARINA.pk}
+    assert slurm.accounts[f"proj-{slug}"] == {"marina"}
 
 
-async def test_a_second_run_follows_changes_and_keeps_what_is_not_its_to_change(db_sessions):
-    group = AuthentikGroup("exec-proj-painel-vendas", 1, {"name": "Painel"}, (MARINA, BRUNO))
-    await sync(db_sessions, FakeAuthentik([group]))
-    renamed = AuthentikUser(pk=1, username="marina.s", name="Marina S.")
-    changed = AuthentikGroup("exec-proj-painel-vendas", 99, {"name": "Painel novo"}, (renamed,))
-    result = await sync(db_sessions, FakeAuthentik([changed]))
-    assert result.projects_created == 0
-    assert await rows(db_sessions, "SELECT name, gid FROM projects") == [("Painel novo", 20001)]
-    assert await rows(db_sessions, "SELECT username, uid FROM people WHERE uid = 10001") == [
-        ("marina.s", 10001)
-    ]
-    members = await rows(
-        db_sessions, "SELECT pe.username FROM project_members m JOIN people pe ON pe.id = m.person_id"
-    )
-    assert members == [("marina.s",)]
-    # The group is gone: the project stays (closing is a decision, not a sync's side effect).
-    await sync(db_sessions, FakeAuthentik([]))
-    assert await rows(db_sessions, "SELECT state FROM projects") == [("active",)]
+async def test_a_refusal_is_logged_and_the_next_run_tries_again(db_sessions):
+    authentik, slurm = FakeAuthentik([MARINA]), FakeSlurm()
+    await create(db_sessions, authentik, slurm=slurm)
+    authentik.fail = True
+    assert (await reconcile(db_sessions, authentik, slurm)).failures == 1
+    assert (await reconcile(db_sessions, authentik, slurm)).failures == 0
 
 
-async def test_each_project_gets_its_slurm_account_with_its_active_members(db_sessions):
-    slurm = FakeSlurm()
-    group = AuthentikGroup("exec-proj-painel-vendas", 1, {}, (MARINA, BRUNO, GONE))
-    await sync(db_sessions, FakeAuthentik([group, AuthentikGroup("exec-proj-tese", 2, {}, (CAIO,))]), slurm)
-    assert slurm.accounts == {"proj-painel-vendas": {"marina", "bruno"}, "proj-tese": {"caio"}}
-    # Bruno leaves the group: his association goes with him.
-    await sync(
-        db_sessions, FakeAuthentik([AuthentikGroup("exec-proj-painel-vendas", 1, {}, (MARINA,))]), slurm
-    )
-    assert slurm.accounts["proj-painel-vendas"] == {"marina"}
-
-
-async def test_slurm_refusing_an_account_does_not_undo_the_sync(db_sessions):
-    slurm = FakeSlurm()
-    slurm.refuse_accounts = True
-    result = await sync(db_sessions, FakeAuthentik([AuthentikGroup("exec-proj-tese", 2, {}, (CAIO,))]), slurm)
-    assert (result.projects_created, result.slurm_failures) == (1, 1)
-    assert await rows(db_sessions, "SELECT slug FROM projects") == [("tese",)]
-
-
-async def test_project_detail_for_members_only(client, db_sessions):
-    await sync(
-        db_sessions,
-        FakeAuthentik([AuthentikGroup("exec-proj-painel-vendas", 1, {"name": "Painel"}, (MARINA, BRUNO))]),
-    )
-    response = await client.get(
-        "/v1/projects/painel-vendas", headers=bearer("marina", ["exec-proj-painel-vendas"])
-    )
+async def test_project_detail_for_members_only(client, db_sessions, authentik):
+    authentik.users.update({"marina": MARINA, "bruno": BRUNO})
+    slug = await create(db_sessions, authentik)
+    async with db_sessions() as db:
+        await db.execute(
+            text(
+                "INSERT INTO people (username, display_name, uid, gid) "
+                "VALUES ('bruno', 'Bruno', 10002, 10002)"
+            )
+        )
+        await db.commit()
+    await add_member(db_sessions, slug, "bruno")
+    response = await client.get(f"/v1/projects/{slug}", headers=bearer("marina"))
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["members"] == [
@@ -144,8 +88,8 @@ async def test_project_detail_for_members_only(client, db_sessions):
         {"username": "marina", "display_name": "Marina"},
     ]
     assert body["disk"] == {"used": 0, "quota": 21474836480}
-    assert (body["class"], body["kind"], body["lock"]) == ("normal", "team", None)
-    other = await client.get("/v1/projects/painel-vendas", headers=bearer("caio", []))
+    assert (body["class"], body["lock"]) == ("normal", None)
+    other = await client.get(f"/v1/projects/{slug}", headers=bearer("caio"))
     assert (other.status_code, other.json()["code"]) == (404, "not_found")
 
 
@@ -164,33 +108,40 @@ async def test_worker_runs_a_task_under_its_lock_once(db_sessions):
     assert calls == [1]
 
 
-async def test_authentik_client_pages_and_maps_members():
-    pages = {
-        1: {
-            "pagination": {"next": 2},
-            "results": [
-                {
-                    "name": "exec-proj-a",
-                    "num_pk": 5,
-                    "attributes": {"name": "A"},
-                    "users_obj": [
-                        {"pk": 1, "username": "marina", "name": "Marina", "email": "", "is_active": True}
-                    ],
-                }
-            ],
-        },
-        2: {"pagination": {"next": 0}, "results": [{"name": "exec-proj-b", "num_pk": 6, "users_obj": []}]},
-    }
+async def test_authentik_client_writes_only_mirror_groups():
     seen = []
 
     def handler(request: httpx.Request) -> httpx.Response:
-        seen.append(dict(request.url.params))
-        assert request.headers["Authorization"] == "Bearer read-only"
-        return httpx.Response(200, json=pages[int(request.url.params["page"])])
+        seen.append((request.method, request.url.path, request.content.decode() or None))
+        assert request.headers["Authorization"] == "Bearer t"
+        if request.url.path == "/api/v3/core/users/":
+            return httpx.Response(
+                200, json={"results": [{"pk": 1, "username": "marina", "name": "Marina", "email": ""}]}
+            )
+        if request.method == "POST" and request.url.path == "/api/v3/core/groups/":
+            return httpx.Response(201, json={"pk": "uuid-1", "num_pk": 9, "name": "exec-proj-a"})
+        if request.url.path == "/api/v3/core/groups/uuid-1/" and request.method == "GET":
+            return httpx.Response(200, json={"users": [1, 2]})
+        if request.url.path == "/api/v3/core/groups/gone/":
+            return httpx.Response(404)
+        if request.url.path.endswith("/add_user/") and b'"pk":5' in request.content.replace(b" ", b""):
+            return httpx.Response(400)
+        return httpx.Response(204)
 
-    client = AuthentikClient("https://auth.test", "read-only", transport=httpx.MockTransport(handler))
-    groups = await client.groups_with_prefix("exec-proj-")
+    client = AuthentikClient("https://auth.test", "t", transport=httpx.MockTransport(handler))
+    user = await client.user("marina")
+    assert (user.pk, user.email) == (1, None)
+    group = await client.create_group("exec-proj-a", {"name": "A"})
+    assert (group.pk, group.num_pk) == ("uuid-1", 9)
+    await client.add_user("uuid-1", 1)
+    await client.remove_user("uuid-1", 1)
+    assert await client.group_users("uuid-1") == {1, 2}
+    assert await client.group_users("gone") is None
+    await client.delete_group("gone")
+    try:
+        await client.add_user("uuid-1", 5)
+        raise AssertionError("a refused change must raise")
+    except AuthentikError:
+        pass
     await client.close()
-    assert [g.name for g in groups] == ["exec-proj-a", "exec-proj-b"]
-    assert groups[0].users[0].email is None and groups[0].attributes == {"name": "A"}
-    assert seen[0]["name__startswith"] == "exec-proj-" and seen[0]["include_users"] == "true"
+    assert seen[1] == ("POST", "/api/v3/core/groups/", '{"name":"exec-proj-a","attributes":{"name":"A"}}')

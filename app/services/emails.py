@@ -23,6 +23,7 @@ KINDS = (
     "prep_failed",
     "retention_warning",
     "project_closed",
+    "project_invite",
 )
 # The reasons a session ends (session_state.EndReason), as people read them.
 END_REASONS = {
@@ -34,6 +35,10 @@ END_REASONS = {
 }
 # A slash between non-digits ("dados/vendas.csv") or a backslash; dates ("05/12") pass.
 _PATH = re.compile(r"\\|[^\d\s]/|/[^\d\s]")
+
+
+# The one value that is an address: `link`, the platform's own page (an invitation).
+_LINK = re.compile(r"https://[^\s<>\"']+")
 
 
 @dataclass(frozen=True)
@@ -62,7 +67,9 @@ def render(kind: str, **values: object) -> Email:
     if set(values) != expected:
         raise ValueError(f"{kind} takes {sorted(expected)}")
     plain = {key: str(value) for key, value in values.items()}
-    if any(_PATH.search(value) for value in plain.values()):
+    if "link" in plain and not _LINK.fullmatch(plain["link"]):
+        raise ValueError(f"{kind}: the link is not an https address")
+    if any(_PATH.search(value) for key, value in plain.items() if key != "link"):
         raise ValueError(f"{kind}: a value looks like a path")
     subject, text, page = _load(kind)
     escaped = {key: html.escape(value) for key, value in plain.items()}

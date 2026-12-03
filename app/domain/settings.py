@@ -79,6 +79,7 @@ SHAPES: dict[str, Any] = {
     "prep.limits": PrepLimits,
     "estimate.notify_earlier_minutes": _int(5, 1440),
     "project.default_quota_bytes": _int(1024**3, 10 * 1024**4),
+    "project.max_per_person": _int(1, 50),
     "retention.days": _int(7, 3650),
     "retention.warn_days": _int(1, 365),
     "egress.alert_bytes_per_day": _int(1024**2, 1024**4),

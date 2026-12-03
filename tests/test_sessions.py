@@ -2,10 +2,10 @@
 
 from sqlalchemy import text
 
-from tests.conftest import add_project, bearer
+from tests.conftest import add_member, add_project, bearer
 
-ANA = ("ana", ["exec-proj-painel"])
-BIA = ("bia", ["exec-proj-painel"])
+ANA = ("ana", [])
+BIA = ("bia", [])
 
 
 def ask(**changes):
@@ -67,7 +67,8 @@ async def test_limits_are_the_admin_s(client, fakes, project):
 async def test_concurrent_sessions_per_person(client, fakes, db_sessions, project):
     for slug in ("um", "dois", "tres"):
         await add_project(db_sessions, slug)
-    groups = ["exec-proj-um", "exec-proj-dois", "exec-proj-tres"]
+        await add_member(db_sessions, slug, "ana")
+    groups = []
     assert (
         await client.post("/v1/sessions", json=ask(project="um"), headers=bearer("ana", groups))
     ).status_code == 201

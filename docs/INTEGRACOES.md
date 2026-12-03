@@ -166,31 +166,40 @@ tem rede; a API busca a chave no OpenBao, decisão de 2026-11-27). Chave errada:
 | Operação | Uso |
 |---|---|
 | validação de tokens | JWKS em cache (`core/auth.py`), sem chamar o authentik a cada requisição |
-| `groups_with_prefix("exec-proj-")` | `GET /api/v3/core/groups/?name__startswith=exec-proj-&include_users=true`, paginado, para `sync_members` |
-| `user(username)` | nome e e-mail para notificações |
+| `user(username)` | `GET /api/v3/core/users/?username=`: pk, nome e e-mail, para fazer a pessoa em `people` (uid, gid) |
+| `create_group` / `delete_group` | `POST /api/v3/core/groups/` e `DELETE /api/v3/core/groups/{pk}/`: o grupo-espelho de um projeto |
+| `add_user` / `remove_user` | `POST /api/v3/core/groups/{pk}/add_user/` e `/remove_user/` com `{"pk": <user>}` |
+| `group_users` | `GET /api/v3/core/groups/{pk}/`: os pks dos membros, para a reconciliação |
 
-Token de API **só leitura**. Criar grupos e gerir membros é feito no authentik pelo admin.
+**Quem manda nos projetos é a API** (decisão de 2026-12-03). No authentik ficam só os grupos de
+acesso: `serverscripts:user` (`USER_GROUP`, quem usa o Servidor) e `serverscripts:admin`. Projetos,
+membros e convites estão no banco (`services/projects.py`). Para o `sssd` do nó, a API mantém um
+**grupo-espelho** `exec-proj-<slug>` por projeto, com os membros, que ninguém edita à mão: cria ao
+criar o projeto, põe e tira membros ao aceitar convite, sair ou ser removido pelo admin, e apaga ao
+encerrar. A mudança chega ao authentik antes do commit: se o authentik recusa, nada muda aqui.
 
-**`sync_members`** (`services/members.py`, a cada 5 min no worker): cada grupo `exec-proj-<slug>` é
-um projeto. Grupo novo cria o projeto: nome e tipo vêm dos atributos `name` e `kind` do grupo (senão,
-o slug, e `individual` com um membro ativo). Pessoas e membros são reescritos a cada rodada. Grupo
-que some não encerra o projeto: encerrar é uma decisão (12.16). O gid de um projeto existente não
-muda, porque a pasta em disco é dele; uma diferença vira aviso no log.
+O token de API precisa de: ver usuários; adicionar, alterar e apagar grupos.
 
-**Conta do projeto no Slurm:** na mesma rodada, como operador, a conta `proj-<slug>` (sob `root`,
+**`reconcile_projects`** (`services/members.py`, a cada 5 min no worker): para cada projeto ativo
+com grupo-espelho, recoloca no grupo exatamente os membros do banco (pelo `people.authentik_pk`) e
+a conta do Slurm com os mesmos membros. Grupo sumido vira erro no log; nada no banco muda.
+
+**Conta do projeto no Slurm:** na criação, no aceite de convite, na saída e na reconciliação, como
+operador, a conta `proj-<slug>` (sob `root`,
 herdando as classes `alta`, `normal` e `fundo`) e exatamente os membros ativos associados a ela:
 `POST /slurmdb/v0.0.45/accounts_association/`, `GET /associations/?account=`, `POST
 /users_association/` para quem falta e `DELETE /associations/?account=&user=` para quem saiu. As
 sessões e os jobs de preparação usam essa conta; sem ela o Slurm recusa ("Invalid account"). Medido
 no slurmrestd 26.05: o que já existe responde 304 sem erro; `users_association` exige o campo
 `user` (422 sem ele), e `{}` não mexe na conta padrão da pessoa; uma associação com job rodando
-não sai (fica para a próxima rodada). Falha do Slurm não desfaz a rodada: vira aviso e
-`slurm_failures` no log.
+não sai (fica para a próxima rodada). Falha do Slurm não desfaz nada: vira aviso no log e a
+reconciliação tenta de novo.
 
 **uid e gid** são calculados como o provedor LDAP do authentik calcula, para baterem com o `sssd`
 do nó: atributo `uidNumber` / `gidNumber`, senão `AUTHENTIK_UID_START_NUMBER + pk` da pessoa e
 `AUTHENTIK_GID_START_NUMBER + num_pk` do grupo. O gid de uma pessoa é o do grupo pessoal (= uid).
-A pessoa é identificada pelo uid: um username renomeado no authentik segue o mesmo registro.
+A pessoa é identificada pelo uid: um username renomeado no authentik segue o mesmo registro. A
+pessoa entra em `people` na primeira vez que cria um projeto ou aceita um convite.
 
 ---
 

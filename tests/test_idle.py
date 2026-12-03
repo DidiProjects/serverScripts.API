@@ -11,7 +11,7 @@ from app.services.sessions import build_session_service
 from tests.conftest import bearer
 from tests.fakes.job_activity import FakeJobActivity
 
-ANA = ("ana", ["exec-proj-painel"])
+ANA = ("ana", [])
 ASK = {"project": "painel", "ide": "jupyter", "cpus": 2, "hours": 4, "mode": "asap"}
 NOW = datetime.now(UTC).replace(microsecond=0)
 
