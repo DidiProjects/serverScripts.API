@@ -273,7 +273,7 @@ CREATE TABLE events_outbox (
 | Chave | Valor |
 |---|---|
 | `session.cpus` | `[1, 8]`, padrão 2 |
-| `session.memory_mb_per_cpu` | lido da plataforma (`NODE_MEMORY_MB / NODE_CPUS`, hoje 2457); não editável aqui (decisão 12.22) |
+| `session.memory_mb_per_cpu` | lido do nó de sessões no Slurm (`NODE_MEMORY_MB / NODE_CPUS`), não guardado aqui (decisão 12.22) |
 | `session.hours` | `[1, 12]`, padrão 4 |
 | `session.extend_step_hours` | 1 |
 | `session.max_concurrent_per_person` | 2 |

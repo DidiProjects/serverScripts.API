@@ -19,7 +19,8 @@ class ProjectSummary(BaseModel):
 class Limits(BaseModel):
     cpus: tuple[int, int]
     cpus_default: int
-    memory_mb_per_cpu: int
+    # Read from Slurm; None while the queue does not answer.
+    memory_mb_per_cpu: int | None
     hours: tuple[int, int]
     # The same limits as ISO 8601 durations, which the portal's hh:mm field uses; steps of 15 min.
     duration: tuple[timedelta, timedelta]

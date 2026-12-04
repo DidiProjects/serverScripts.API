@@ -170,14 +170,14 @@ async def test_every_call_and_body_is_in_slurmrestd_s_document():
     await client.cancel(7, "ana")
     await client.list_jobs(since=datetime(2026, 12, 1, tzinfo=UTC))
     await client.reservations()
-    await client.partition_cpus("ide")
+    await client.partition_size("ide")
     await client.create_reservation("s-1", "ana", datetime(2026, 12, 2, tzinfo=UTC), 120, 4, "ide")
     await client.create_reservation(
         "llm-1", None, datetime(2026, 12, 2, tzinfo=UTC), 60, 8, "ide", account="svc"
     )
     await client.delete_reservation("s-1")
     await client.set_time_limit(7, 90)
-    await client.set_cpus(7, 4, "ana")
+    await client.set_cpus(7, 4, 4697, "ana")
     await client.set_comment(7, "idle")
     await client.job_usage(7)
     await client.set_nodes_state("ide", "DRAIN", "maintenance")

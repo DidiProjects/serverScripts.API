@@ -122,12 +122,12 @@ async def change_class(job_id: int, body: ClassChange, admin: Admin, service: Se
 
 @router.get("/settings")
 async def settings(admin: Admin, service: Service) -> SettingsView:
-    return SettingsView(settings=await service.editable_settings())
+    return SettingsView(settings=await service.editable_settings(), node=await service.node())
 
 
 @router.put("/settings")
 async def change_settings(body: dict[str, Any], admin: Admin, service: Service) -> SettingsView:
-    return SettingsView(settings=await service.change_settings(admin, body))
+    return SettingsView(settings=await service.change_settings(admin, body), node=await service.node())
 
 
 @router.get("/classes")

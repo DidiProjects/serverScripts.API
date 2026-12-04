@@ -78,8 +78,16 @@ class ClassesChange(BaseModel):
         return limits
 
 
+class NodeView(BaseModel):
+    cpus: int
+    memory_mb: int
+    memory_mb_per_cpu: int
+
+
 class SettingsView(BaseModel):
     settings: dict[str, Any]
+    # What Slurm gives sessions; session.cpus.max cannot go above its cores.
+    node: NodeView | None = None
 
 
 class AdminMember(BaseModel):

@@ -10,7 +10,6 @@ from pydantic import AwareDatetime, BaseModel, Field
 
 from app.api.v1.dependencies import CurrentClient, Db
 from app.api.v1.integrations import get_slurm
-from app.core.config import get_settings
 from app.integrations.slurm.port import Slurm
 from app.repositories.clients import ClientRepository
 from app.repositories.sessions import SessionRepository
@@ -43,7 +42,6 @@ def reservations_service(db: Db, slurm: Annotated[Slurm, Depends(get_slurm)]) ->
         SettingsRepository(db),
         AuditService(db),
         slurm,
-        get_settings().SESSION_MEMORY_MB_PER_CPU,
     )
 
 

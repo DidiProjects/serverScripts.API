@@ -21,13 +21,13 @@ Padrão para todos:
 | `get_job(id, as_user)` | `GET /slurm/v0.0.45/job/{id}` |
 | `list_jobs(since)` | `GET /slurm/v0.0.45/jobs/?update_time=` (operador) |
 | `set_time_limit(id, minutes)` | `POST /slurm/v0.0.45/job/{id}` (operador) com `{"time_limit": …}`: a pessoa só pode baixar o próprio limite; o corpo é plano, como o teste da fila do INFRA envia ao mudar o `comment` do job |
-| `set_cpus(id, cpus, as_user)` | `POST /slurm/v0.0.45/job/{id}` com `cpus_per_task` e `minimum_cpus`, job pendente da pessoa |
+| `set_cpus(id, cpus, memory_mb_per_cpu, as_user)` | `POST /slurm/v0.0.45/job/{id}` com `cpus_per_task`, `minimum_cpus`, `minimum_cpus_per_node` e `memory_per_cpu`, job pendente da pessoa. Só `cpus_per_task` deixava o mínimo por nó e a memória do tamanho submetido: o job nunca cabia (`BadConstraints`, 2026-12-04) |
 | `update_job(id, hold)` | `POST /slurm/v0.0.45/job/{id}` |
 | `cancel(id, as_user)` | `DELETE /slurm/v0.0.45/job/{id}` |
 | `create_reservation(name, user, start, minutes, cpus, partition, account)` | `POST /slurm/v0.0.45/reservation` (operador) com `name`, `users` (sessão) ou `accounts` (serviço externo; não verificado contra o Slurm real), `node_list` (os nós da partição), `core_count`, `start_time`, `duration` em minutos: o corpo do passo 6 do teste da fila do INFRA |
 | `delete_reservation(name)` | `DELETE /slurm/v0.0.45/reservation/{name}` (operador); reserva inexistente não é erro |
 | `reservations()` | `GET /slurm/v0.0.45/reservations/` (operador): nome, início, fim, `core_count` |
-| `partition_cpus(partition)` | `GET /slurm/v0.0.45/nodes/` (operador): soma dos `cpus` dos nós da partição |
+| `partition_size(partition)` | `GET /slurm/v0.0.45/nodes/` (operador): soma dos `cpus` e da `real_memory` dos nós da partição; a memória por núcleo é a divisão das duas, como o `MaxMemPerCPU` das partições. Lido no máximo uma vez por minuto por processo (`services/node.py`) |
 | `set_nodes_state(partition, DRAIN / RESUME, reason)` | `POST /slurm/v0.0.45/node/{name}` (operador) com `{"state": [...], "reason": ...}`, para cada nó da partição |
 | `set_qos(id, qos)` | `POST /slurm/v0.0.45/job/{id}` (operador) com `{"qos": ...}` |
 | `job_usage(id)` | `GET /slurmdb/v0.0.45/job/{id}` (operador): `time.total` / `time.elapsed` = núcleos em média; maior `steps[].tres.requested.max` do tipo `mem` (bytes, o `MaxRSS` do `sacct`; `consumed` é a escrita em disco e não traz memória) = pico de memória; sem `elapsed`, sem passos ou com CPU e memória ainda zerados, ainda não contabilizado (a tarefa tenta de novo) |
