@@ -77,7 +77,7 @@ class AvailabilityService:
         window_end = window_start + timedelta(days=days)
         duration = timedelta(hours=hours)
         try:
-            node_cpus = await self.slurm.partition_cpus(SESSION_PARTITION)
+            node_cpus = (await self.slurm.partition_size(SESSION_PARTITION)).cpus
             reservations = await self.slurm.reservations()
             jobs = await self.slurm.list_jobs()
         except SlurmError as error:
@@ -125,7 +125,7 @@ class AvailabilityService:
         if await self.sessions.locked_periods(project.id, start, end, besides=session_id):
             return False
         try:
-            node_cpus = await self.slurm.partition_cpus(SESSION_PARTITION)
+            node_cpus = (await self.slurm.partition_size(SESSION_PARTITION)).cpus
             reservations = await self.slurm.reservations()
             jobs = await self.slurm.list_jobs()
         except SlurmError as error:
@@ -149,7 +149,7 @@ class AvailabilityService:
         now = now or datetime.now(UTC)
         limits = await self.settings.all()
         try:
-            node_cpus = await self.slurm.partition_cpus(SESSION_PARTITION)
+            node_cpus = (await self.slurm.partition_size(SESSION_PARTITION)).cpus
             reservations = await self.slurm.reservations()
             jobs = await self.slurm.list_jobs()
         except SlurmError as error:

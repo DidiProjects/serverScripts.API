@@ -213,7 +213,7 @@ usuário de serviço `scripts-operator`, operador no Slurm.
 |---|---|---|
 | `scheduled` | horário marcado com reserva do Slurm criada | chegar 30 min antes do início, cancelar |
 | `preparing` | job de preparação de pacotes rodando | preparação termina (com ou sem falhas) |
-| `queued` | sessão submetida, esperando recursos (ou o horário da reserva) | Slurm aloca, cancelar |
+| `queued` | sessão submetida, esperando recursos (ou o horário da reserva) | Slurm aloca, cancelar; job pendente por um motivo que nunca passa (`BadConstraints`, `PartitionConfig`, `PartitionNodeLimit`, `PartitionTimeLimit`, `InvalidQOS`) termina como `failed`, com aviso e auditoria `session.never_starts` |
 | `starting` | job rodando, IDE subindo | JupyterHub informa `ready`, falha |
 | `ready` | IDE disponível | fim do tempo, encerrar, inatividade, admin |
 | `ending` | encerramento pedido, esperando o job sair | job some do Slurm |
@@ -386,7 +386,6 @@ Lista de códigos em docs/API.md, seção 7.
 | `AUTHENTIK_API_URL`, `AUTHENTIK_API_TOKEN_FILE` | | grupos dos projetos (só leitura) |
 | `ADMIN_GROUP` | `serverscripts:admin` | quem é admin |
 | `AUTHENTIK_UID_START_NUMBER`, `AUTHENTIK_GID_START_NUMBER` | `10000`, `20000` | iguais ao *uidStartNumber* e *gidStartNumber* do provedor LDAP do authentik |
-| `SESSION_MEMORY_MB_PER_CPU` | `2457` | memória de cada núcleo, fixada pela plataforma (`NODE_MEMORY_MB / NODE_CPUS`, decisão 12.22) |
 | `SLURMRESTD_URL` | `http://slurmrestd:6820` | Slurm |
 | `SLURM_JWT_KEY_FILE` | `/run/secrets/jwt_key` | assinar o JWT do Slurm |
 | `SLURM_OPERATOR_USER` | `scripts-api` | tarefas e admin |

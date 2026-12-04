@@ -40,7 +40,7 @@ def add_test_routes(app):
         return {"admin": person.username}
 
 
-async def test_me_lists_the_person_s_active_projects_and_limits(client, db_sessions):
+async def test_me_lists_the_person_s_active_projects_and_limits(client, db_sessions, fakes):
     await add_project(db_sessions, "painel-vendas", "Painel de vendas regional", members=3)
     await add_project(db_sessions, "arquivo-morto", "Arquivo morto", state="closed")
     await add_project(db_sessions, "alheio", "De outra pessoa")
@@ -65,6 +65,29 @@ async def test_me_lists_the_person_s_active_projects_and_limits(client, db_sessi
         "weekly_scheduled_hours": 40,
         "projects": 3,
     }
+
+
+async def test_me_never_offers_more_cores_than_the_node_has_and_reads_their_memory_from_slurm(
+    client, db_sessions, fakes
+):
+    _, slurm = fakes
+    # Production, 2026-12-04: a 16-core session on the 14-core node waited forever.
+    slurm.node_cpus["ide"], slurm.memory_mb_per_cpu = 6, 4697
+    await person(db_sessions, "marina")
+    limits = (await client.get("/v1/me", headers=bearer("marina"))).json()["limits"]
+    assert (limits["cpus"], limits["cpus_default"], limits["memory_mb_per_cpu"]) == ([1, 6], 2, 4697)
+
+
+async def test_me_answers_without_the_memory_while_the_queue_is_silent(client, db_sessions, fakes):
+    _, slurm = fakes
+    slurm.refuse_nodes = True
+    await person(db_sessions, "marina")
+    response = await client.get("/v1/me", headers=bearer("marina"))
+    assert response.status_code == 200, response.text
+    assert (response.json()["limits"]["cpus"], response.json()["limits"]["memory_mb_per_cpu"]) == (
+        [1, 8],
+        None,
+    )
 
 
 async def test_without_the_access_group_only_the_admin_gets_in(client):

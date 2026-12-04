@@ -50,6 +50,7 @@ from app.repositories.settings import SettingsRepository
 from app.services.audit import Actor, AuditService
 from app.services.availability import AvailabilityService
 from app.services.emails import END_REASONS
+from app.services.node import session_node
 from app.services.notifications import Notifier
 
 log = get_logger(__name__)
@@ -74,6 +75,11 @@ PREP_LEAD = timedelta(minutes=30)
 # offset, so the image needs no time zone database.
 SHOWN_ZONE = timezone(timedelta(hours=-3))
 _FAILED = {"FAILED", "NODE_FAIL", "BOOT_FAIL", "OUT_OF_MEMORY"}
+# Reasons a pending job never leaves the queue by itself: job 27 asked for more cores than the node
+# had and sat in BadConstraints for 8 h, read "na fila" (2026-12-04).
+NEVER_STARTS = frozenset(
+    {"BadConstraints", "PartitionConfig", "PartitionNodeLimit", "PartitionTimeLimit", "InvalidQOS"}
+)
 # Warnings before a session's end, in minutes (ARQUITETURA, section 6); the 30 one also e-mails.
 END_WARNINGS = (30, 5)
 # A job that leaves this close to its end time ended by it (Slurm's own bookkeeping lags a little).
@@ -91,7 +97,6 @@ class SessionService:
         audit: AuditService,
         hub: Hub,
         slurm: Slurm,
-        memory_mb_per_cpu: int,
         hub_public_url: str,
         packages: PackageListRepository,
         prep: PrepStatus,
@@ -108,7 +113,6 @@ class SessionService:
         self.audit = audit
         self.hub = hub
         self.slurm = slurm
-        self.memory_mb_per_cpu = memory_mb_per_cpu
         self.hub_public_url = hub_public_url.rstrip("/")
 
     # --- asking ---------------------------------------------------------------------------------
@@ -121,11 +125,12 @@ class SessionService:
         if limits.get("server.paused"):
             raise ServerPaused("O servidor está pausado pelo administrador; tente mais tarde.")
         cpus, hours = limits["session.cpus"], limits["session.hours"]
-        if (
-            not cpus["min"] <= request.cpus <= cpus["max"]
-            or not hours["min"] <= request.hours <= hours["max"]
-        ):
-            raise LimitExceeded(cpus=[cpus["min"], cpus["max"]], hours=[hours["min"], hours["max"]])
+        node = await session_node(self.slurm)
+        # Never more than the node has: a 16-core job on the 14-core node waited forever (2026-12-04).
+        top = min(cpus["max"], node.cpus)
+        if not cpus["min"] <= request.cpus <= top or not hours["min"] <= request.hours <= hours["max"]:
+            raise LimitExceeded(cpus=[cpus["min"], top], hours=[hours["min"], hours["max"]])
+        memory_mb = request.cpus * node.memory_mb_per_cpu
         row = await self.people.by_username(person.username)
         if row is None:
             raise Forbidden("Sua conta ainda está sendo preparada; tente de novo em alguns minutos.")
@@ -137,7 +142,7 @@ class SessionService:
 
         lists = await self._lists(project, request)
         if request.mode == "scheduled":
-            return await self._schedule(row, project, request, lists, limits, now)
+            return await self._schedule(row, project, request, lists, limits, memory_mb, now)
         preparing = any(lists.values())
         end = now + timedelta(hours=request.hours)
         values = {
@@ -145,7 +150,7 @@ class SessionService:
             "person_id": row.id,
             "ide": request.ide,
             "cpus": request.cpus,
-            "memory_mb": request.cpus * self.memory_mb_per_cpu,
+            "memory_mb": memory_mb,
             "hours": Decimal(str(request.hours)),
             "mode": "asap",
             "internet": request.internet,
@@ -186,7 +191,14 @@ class SessionService:
         return session
 
     async def _schedule(
-        self, row: PersonRow, project: ProjectRow, request: SessionRequest, lists, limits, now: datetime
+        self,
+        row: PersonRow,
+        project: ProjectRow,
+        request: SessionRequest,
+        lists,
+        limits,
+        memory_mb: int,
+        now: datetime,
     ) -> SessionRow:
         """A guaranteed time (ARQUITETURA 8.1): under the global scheduling lock, the period is
         checked again, the session inserted (the project's lock decides) and the cores reserved in
@@ -231,7 +243,7 @@ class SessionService:
             "person_id": row.id,
             "ide": request.ide,
             "cpus": request.cpus,
-            "memory_mb": request.cpus * self.memory_mb_per_cpu,
+            "memory_mb": memory_mb,
             "hours": Decimal(str(request.hours)),
             "mode": "scheduled",
             "internet": internet,
@@ -390,6 +402,9 @@ class SessionService:
                 await self._apply(session, Event.JOB_GONE, EndReason(session.end_reason), now=now)
                 await self._tell_ended(session, project, owner)
             return
+        if job is not None and job.state == "PENDING" and job.reason in NEVER_STARTS:
+            await self._never_starts(session, project, owner, job.reason, now)
+            return
         if job is not None and job.state == "PENDING" and job.start_time != session.expected_start:
             await self._estimate_moved(session, project, owner, job.start_time)
         if state is State.QUEUED and job is not None and job.state == "RUNNING":
@@ -544,6 +559,28 @@ class SessionService:
             target_ref=str(session.id),
         )
 
+    async def _never_starts(
+        self, session: SessionRow, project: ProjectRow, owner: PersonRow, reason: str, now: datetime
+    ) -> None:
+        """A job Slurm will never start ends as failed, with the person told, instead of reading
+        "na fila" for hours."""
+        log.error("session job can never start", extra={"slurm_reason": reason})
+        try:
+            await self.hub.stop(owner.username, project.slug)
+        except HubError as error:
+            # The job stays pending and harmless; the session ends anyway.
+            log.error("hub refused to stop a session", extra={"error_type": type(error).__name__})
+        await self._apply(session, Event.FAILED, now=now)
+        await self.audit.record(
+            Actor("platform", None),
+            "session.never_starts",
+            project_id=project.id,
+            target_kind="session",
+            target_ref=str(session.id),
+            details={"slurm_reason": reason},
+        )
+        await self._tell_ended(session, project, owner)
+
     # --- more time, other cores ------------------------------------------------------------------
 
     async def extend(
@@ -617,8 +654,10 @@ class SessionService:
         if owner.username != person.username:
             raise Forbidden("Só quem abriu a sessão muda os núcleos.")
         limits = (await self.settings.all())["session.cpus"]
-        if not limits["min"] <= cpus <= limits["max"]:
-            raise LimitExceeded(cpus=[limits["min"], limits["max"]])
+        node = await session_node(self.slurm)
+        top = min(limits["max"], node.cpus)
+        if not limits["min"] <= cpus <= top:
+            raise LimitExceeded(cpus=[limits["min"], top])
         if State(session.state) is State.QUEUED:
             await self.refresh(session, project, owner)
         state = State(session.state)
@@ -628,11 +667,11 @@ class SessionService:
             raise InvalidRequest("Só uma sessão na fila muda de núcleos.")
         if state is State.QUEUED:
             try:
-                await self.slurm.set_cpus(session.slurm_job_id, cpus, owner.username)
+                await self.slurm.set_cpus(session.slurm_job_id, cpus, node.memory_mb_per_cpu, owner.username)
             except SlurmError as error:
                 log.warning("cores not changed", extra={"error_type": type(error).__name__})
                 raise PlatformUnavailable("A fila não aceitou a mudança agora; tente de novo.") from None
-        memory = cpus * self.memory_mb_per_cpu
+        memory = cpus * node.memory_mb_per_cpu
         await self.sessions.set(session.id, cpus=cpus, memory_mb=memory)
         session.cpus, session.memory_mb = cpus, memory
         await self.audit.record(
@@ -779,7 +818,6 @@ def build_session_service(
         AuditService(db),
         hub,
         slurm,
-        settings.SESSION_MEMORY_MB_PER_CPU,
         settings.JUPYTERHUB_PUBLIC_URL,
         PackageListRepository(db),
         prep if prep is not None else PrepStatusFiles(settings.PREP_LOGS_DIR),

@@ -2,7 +2,15 @@ import itertools
 from dataclasses import replace
 from datetime import datetime, timedelta
 
-from app.integrations.slurm.port import JobClass, JobInfo, JobSpec, JobUsage, Reservation, SlurmError
+from app.integrations.slurm.port import (
+    JobClass,
+    JobInfo,
+    JobSpec,
+    JobUsage,
+    NodeSize,
+    Reservation,
+    SlurmError,
+)
 
 
 class FakeSlurm:
@@ -14,6 +22,10 @@ class FakeSlurm:
         self._ids = itertools.count(first_id)
         self.reservation_list: list[Reservation] = []
         self.node_cpus: dict[str, int] = {"ide": 16, "ide-net": 16}
+        self.memory_mb_per_cpu = 2457
+        self.refuse_nodes = False
+        # The memory per core each set_cpus sent, by job.
+        self.job_memory_per_cpu: dict[int, int] = {}
         self.reservation_users: dict[str, str] = {}
         self.refuse_reservations = False
         self.time_limits: dict[int, int] = {}
@@ -66,8 +78,11 @@ class FakeSlurm:
     async def reservations(self) -> list[Reservation]:
         return list(self.reservation_list)
 
-    async def partition_cpus(self, partition: str) -> int:
-        return self.node_cpus.get(partition, 0)
+    async def partition_size(self, partition: str) -> NodeSize:
+        if self.refuse_nodes:
+            raise SlurmError("slurmrestd GET /nodes/ -> 500")
+        cpus = self.node_cpus.get(partition, 0)
+        return NodeSize(cpus=cpus, memory_mb=cpus * self.memory_mb_per_cpu)
 
     async def create_reservation(
         self,
@@ -93,13 +108,14 @@ class FakeSlurm:
             raise SlurmError(f"slurmrestd POST /job/{job_id} -> 200 2017: Invalid job id specified")
         self.time_limits[job_id] = minutes
 
-    async def set_cpus(self, job_id: int, cpus: int, as_user: str) -> None:
+    async def set_cpus(self, job_id: int, cpus: int, memory_mb_per_cpu: int, as_user: str) -> None:
         if self._own(job_id, as_user) is None:
             raise SlurmError(f"slurmrestd POST /job/{job_id} -> 200 2017: Invalid job id specified")
         spec, user, info = self.jobs[job_id]
         if info.state != "PENDING":
             raise SlurmError(f"slurmrestd POST /job/{job_id} -> 200 2016: Job is no longer pending")
         self.jobs[job_id] = (replace(spec, cpus=cpus), user, replace(info, cpus=cpus))
+        self.job_memory_per_cpu[job_id] = memory_mb_per_cpu
 
     async def set_comment(self, job_id: int, comment: str) -> None:
         if job_id not in self.jobs:

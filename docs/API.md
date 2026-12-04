@@ -231,7 +231,10 @@ cabe na janela consultada. Limites: `session.cpus`, `session.hours`, `days` de 1
   sessão, se esta terá. Pedir internet num projeto sem a liberação: `422 internet_not_allowed`.
 
 - Não há campo de memória: cada núcleo traz `limits.memory_mb_per_cpu` (plano, decisão 12.22), e a
-  resposta mostra o total em `memory_mb`.
+  resposta mostra o total em `memory_mb`. Esse valor e o teto de núcleos vêm do nó de sessões no
+  Slurm (`NODE_MEMORY_MB / NODE_CPUS`): `limits.cpus` nunca passa dos núcleos do nó, e um pedido
+  acima deles é `422 limit_exceeded` com a faixa real. Com a fila sem responder,
+  `limits.memory_mb_per_cpu` vem `null`.
 - `mode`: `scheduled` (exige `start`, garantido) ou `asap`. Com `scheduled`, `start` tem fuso, cai num
   bloco de `schedule.slot_minutes` e respeita `schedule.lead_minutes` (senão `422 invalid_request`).
   Sob o lock global de agendamento, a API confere o período de novo, grava a sessão (`scheduled`) e
@@ -397,7 +400,7 @@ arquivo.
 | `POST /admin/sessions/{id}/end` | encerra qualquer sessão |
 | `POST /admin/sessions/{id}/extend` | `{ "hours": n }`: mais tempo, sem o teto de horas da pessoa; colisão com reserva ou com outra sessão do projeto continua `409 cannot_extend` |
 | `POST /admin/jobs/{id}/class` | `{ "job_class": "alta" \| "normal" \| "fundo" }`: QoS do job no Slurm (operador); auditado |
-| `GET/PUT /admin/settings` | as chaves editáveis de `admin_settings` (limites, inatividade, antecedência, folga, retenção, alerta de saída, `llm.window`); `PUT` parcial, conferido inteiro (mínimo ≤ padrão ≤ máximo, aviso antes do fim, antecedência ≥ um bloco); erro em `fields` por chave, sem ecoar o valor; auditado. `server.paused` e memória por núcleo não se editam aqui |
+| `GET/PUT /admin/settings` | as chaves editáveis de `admin_settings` (limites, inatividade, antecedência, folga, retenção, alerta de saída, `llm.window`); `PUT` parcial, conferido inteiro (mínimo ≤ padrão ≤ máximo, aviso antes do fim, antecedência ≥ um bloco); erro em `fields` por chave, sem ecoar o valor; auditado. `server.paused` e memória por núcleo não se editam aqui. A resposta traz `node` (`cpus`, `memory_mb`, `memory_mb_per_cpu` do nó de sessões no Slurm; `null` com a fila sem responder), e `session.cpus.max` acima de `node.cpus` é recusado |
 | `GET/PUT /admin/classes` | `alta`, `normal`, `fundo`: prioridade e `max_cpus` (GrpTRES de CPU da QoS no Slurm; `null` = sem limite). `PUT { "limits": { "fundo": 4 } }`; auditado |
 | `GET /admin/projects` | projetos ativos: nome, tipo, membros (contagem e `people`: username e nome), espaço usado, cota, classe e data de volta, internet, último uso, expiração, armazenamento pronto |
 | `PUT /admin/projects/{slug}` | parcial: `quota_bytes` (vai primeiro ao `storage-gateway`; recusada lá, nada muda: `503`), `project_class` `alta` com `class_until` futuro (ou `normal`, que limpa a data), `expires_at` futuro (estender retenção), `internet_access` (plano, decisão 12.24; vale na próxima sessão); auditado |
