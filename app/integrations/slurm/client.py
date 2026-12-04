@@ -13,7 +13,15 @@ import httpx
 
 from app.core.logging import get_logger
 from app.integrations.slurm.jwt import slurm_token
-from app.integrations.slurm.port import JobClass, JobInfo, JobSpec, JobUsage, Reservation, SlurmError
+from app.integrations.slurm.port import (
+    JobClass,
+    JobInfo,
+    JobSpec,
+    JobUsage,
+    NodeSize,
+    Reservation,
+    SlurmError,
+)
 
 log = get_logger(__name__)
 
@@ -56,6 +64,7 @@ def _job(raw: dict[str, Any]) -> JobInfo:
         exit_code=code,
         cpus=_number(raw.get("cpus")),
         qos=raw.get("qos") or None,
+        reason=raw.get("state_reason") or None,
     )
 
 
@@ -171,8 +180,12 @@ class SlurmClient:
                 result.append(Reservation(name=raw.get("name", ""), start=start, end=end, cpus=cpus))
         return result
 
-    async def partition_cpus(self, partition: str) -> int:
-        return sum(_number(node.get("cpus")) or 0 for node in await self._partition_nodes(partition))
+    async def partition_size(self, partition: str) -> NodeSize:
+        nodes = await self._partition_nodes(partition)
+        return NodeSize(
+            cpus=sum(_number(node.get("cpus")) or 0 for node in nodes),
+            memory_mb=sum(_number(node.get("real_memory")) or 0 for node in nodes),
+        )
 
     async def _partition_nodes(self, partition: str) -> list[dict[str, Any]]:
         reply = await self._call("GET", "/nodes/", self.operator)
@@ -215,9 +228,20 @@ class SlurmClient:
             "POST", f"/job/{job_id}", self.operator, json={"time_limit": {"set": True, "number": minutes}}
         )
 
-    async def set_cpus(self, job_id: int, cpus: int, as_user: str) -> None:
+    async def set_cpus(self, job_id: int, cpus: int, memory_mb_per_cpu: int, as_user: str) -> None:
+        # cpus_per_task alone left the per-node minimum and the memory of the submitted size: job 27
+        # went from 16 to 4 cores but kept MinCPUsNode=16, mem=39776M, and never fit the 14-core
+        # node (BadConstraints, 2026-12-04). The body the INFRA queue test sends.
         await self._call(
-            "POST", f"/job/{job_id}", as_user, json={"cpus_per_task": cpus, "minimum_cpus": cpus}
+            "POST",
+            f"/job/{job_id}",
+            as_user,
+            json={
+                "cpus_per_task": cpus,
+                "minimum_cpus": cpus,
+                "minimum_cpus_per_node": cpus,
+                "memory_per_cpu": {"set": True, "infinite": False, "number": memory_mb_per_cpu},
+            },
         )
 
     async def set_comment(self, job_id: int, comment: str) -> None:

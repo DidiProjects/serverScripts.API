@@ -43,6 +43,17 @@ async def test_settings_are_read_changed_and_audited(client, fakes, project, db_
             await db.commit()
 
 
+async def test_the_cores_limit_shows_the_node_and_cannot_go_above_it(client, fakes, project):
+    _, slurm = fakes
+    slurm.node_cpus["ide"], slurm.memory_mb_per_cpu = 22, 4697
+    seen = (await client.get("/v1/admin/settings", headers=admin())).json()
+    assert seen["node"] == {"cpus": 22, "memory_mb": 22 * 4697, "memory_mb_per_cpu": 4697}
+    # The limit was 16 on a 14-core node and a session waited forever (2026-12-04).
+    above = {"session.cpus": {"min": 1, "max": 23, "default": 2}}
+    wrong = await client.put("/v1/admin/settings", json=above, headers=admin())
+    assert (wrong.status_code, list(wrong.json()["fields"])) == (422, ["session.cpus"])
+
+
 async def test_the_ai_window_takes_cores_from_the_free_periods(client, fakes, project, db_sessions):
     _, slurm = fakes
     slurm.node_cpus["ide"] = 10

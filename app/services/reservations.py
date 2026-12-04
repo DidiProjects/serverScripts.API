@@ -26,6 +26,7 @@ from app.repositories.sessions import SessionRepository
 from app.repositories.settings import SettingsRepository
 from app.services.audit import Actor, AuditService
 from app.services.availability import SESSION_PARTITION, AvailabilityService
+from app.services.node import session_node
 from app.services.sessions import SCHEDULE_LOCK
 
 log = get_logger(__name__)
@@ -40,7 +41,6 @@ class Reservations:
         settings: SettingsRepository,
         audit: AuditService,
         slurm: Slurm,
-        memory_mb_per_cpu: int,
     ) -> None:
         self.clients = clients
         self.db = clients.db
@@ -48,7 +48,6 @@ class Reservations:
         self.audit = audit
         self.slurm = slurm
         self.free = AvailabilityService(slurm, sessions, settings)
-        self.memory_mb_per_cpu = memory_mb_per_cpu
 
     async def list(self, client: ClientRow) -> list[ReservationRow]:
         return await self.clients.reservations(client.id)
@@ -98,7 +97,7 @@ class Reservations:
             start=start,
             end=end,
             cpus=cpus,
-            memory_mb=cpus * self.memory_mb_per_cpu,
+            memory_mb=cpus * (await session_node(self.slurm)).memory_mb_per_cpu,
             slurm_reservation="pending",
             state="active",
         )

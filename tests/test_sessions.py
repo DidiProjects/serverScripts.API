@@ -115,6 +115,41 @@ async def test_ending_a_queued_session_cancels_it(client, fakes, project):
     assert cancelled["state"] == "cancelled"
 
 
+async def test_a_session_never_asks_for_more_cores_than_the_node_has(client, fakes, project):
+    _, slurm = fakes
+    # Production, 2026-12-04: the limit allowed 16 cores on a 14-core node; the job never started.
+    slurm.node_cpus["ide"] = 4
+    refused = await client.post("/v1/sessions", json=ask(cpus=6), headers=bearer(*ANA))
+    assert (refused.status_code, refused.json()["code"], refused.json()["cpus"]) == (
+        422,
+        "limit_exceeded",
+        [1, 4],
+    )
+    taken = await client.post("/v1/sessions", json=ask(cpus=4), headers=bearer(*ANA))
+    assert (taken.status_code, taken.json()["memory_mb"]) == (201, 4 * 2457)
+
+
+async def test_a_job_slurm_will_never_start_ends_the_session_and_tells_the_person(
+    client, fakes, project, db_sessions
+):
+    hub, slurm = fakes
+    session = (await client.post("/v1/sessions", json=ask(), headers=bearer(*ANA))).json()
+    job_id = hub.servers[("ana", "painel")].job_id
+    slurm.set_state(job_id, "PENDING", reason="Priority")
+    waiting = (await client.get(f"/v1/sessions/{session['id']}", headers=bearer(*ANA))).json()
+    assert waiting["state"] == "queued"
+    # Job 27, 2026-12-04: 8 h in BadConstraints, shown as "na fila".
+    slurm.set_state(job_id, "PENDING", reason="BadConstraints")
+    failed = (await client.get(f"/v1/sessions/{session['id']}", headers=bearer(*ANA))).json()
+    assert (failed["state"], failed["end_reason"]) == ("ended", "failed")
+    assert slurm.jobs[job_id][2].state == "CANCELLED"
+    async with db_sessions() as db:
+        details = (
+            await db.execute(text("SELECT details FROM audit_events WHERE action = 'session.never_starts'"))
+        ).scalar_one()
+    assert details == {"slurm_reason": "BadConstraints"}
+
+
 async def test_a_failed_job_ends_the_session_as_failed(client, fakes, project):
     hub, slurm = fakes
     session = (await client.post("/v1/sessions", json=ask(), headers=bearer(*ANA))).json()

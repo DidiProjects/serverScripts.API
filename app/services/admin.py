@@ -8,11 +8,12 @@ from datetime import UTC, datetime, timedelta
 from app.core.errors import InvalidRequest, NotFound, PlatformUnavailable
 from app.core.logging import get_logger
 from app.core.principal import Person
-from app.domain.schemas.admin import AdminQueue, ClassLimit, ClassUse, Hold, QueueEntry, Server
+from app.domain.schemas.admin import AdminQueue, ClassLimit, ClassUse, Hold, NodeView, QueueEntry, Server
 from app.domain.settings import EDITABLE, InvalidSetting, merged
 from app.integrations.slurm.port import SlurmError
 from app.services.audit import Actor
 from app.services.availability import HOLDING, SESSION_PARTITION
+from app.services.node import session_node
 from app.services.sessions import SessionService
 
 log = get_logger(__name__)
@@ -40,7 +41,7 @@ class AdminService:
 
     async def server(self, now: datetime | None = None) -> Server:
         now = now or datetime.now(UTC)
-        total = await self._slurm(self.slurm.partition_cpus(SESSION_PARTITION))
+        total = (await self._slurm(self.slurm.partition_size(SESSION_PARTITION))).cpus
         jobs = await self._slurm(self.slurm.list_jobs())
         reservations = await self._slurm(self.slurm.reservations())
         cpus, count = defaultdict(int), Counter()
@@ -130,6 +131,14 @@ class AdminService:
 
     # --- settings and classes (roadmap 6.2) ------------------------------------------------------
 
+    async def node(self) -> NodeView | None:
+        """The session node's size, next to the cores limit; None while the queue does not answer."""
+        try:
+            size = await session_node(self.slurm)
+        except PlatformUnavailable:
+            return None
+        return NodeView(cpus=size.cpus, memory_mb=size.memory_mb, memory_mb_per_cpu=size.memory_mb_per_cpu)
+
     async def editable_settings(self) -> dict:
         stored = await self.settings.all()
         return {key: stored.get(key) for key in sorted(EDITABLE)}
@@ -142,6 +151,13 @@ class AdminService:
             result = merged(current, changes)
         except InvalidSetting as error:
             raise InvalidRequest("Configuração inválida.", fields=error.fields) from None
+        if "session.cpus" in changes:
+            node = await session_node(self.slurm)
+            if result["session.cpus"]["max"] > node.cpus:
+                raise InvalidRequest(
+                    "Configuração inválida.",
+                    fields={"session.cpus": f"max above the node's {node.cpus} cores"},
+                )
         actor = await self.actor(admin)
         changed = {key: result[key] for key in changes if result[key] != current.get(key)}
         for key, value in changed.items():

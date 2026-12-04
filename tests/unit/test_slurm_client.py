@@ -179,8 +179,13 @@ async def test_reservations_and_node_cores_are_read_as_the_operator():
             200,
             json={
                 "nodes": [
-                    {"name": "node1", "cpus": 16, "partitions": ["ide", "ide-net", "prep"]},
-                    {"name": "gpu", "cpus": 8, "partitions": ["llm"]},
+                    {
+                        "name": "node1",
+                        "cpus": 22,
+                        "real_memory": 103334,
+                        "partitions": ["ide", "ide-net", "prep"],
+                    },
+                    {"name": "gpu", "cpus": 8, "real_memory": 64000, "partitions": ["llm"]},
                 ],
                 "errors": [],
             },
@@ -188,11 +193,33 @@ async def test_reservations_and_node_cores_are_read_as_the_operator():
 
     client = client_with(handler)
     reservations = await client.reservations()
-    cores = await client.partition_cpus("ide")
+    size = await client.partition_size("ide")
     await client.close()
     assert [(r.name, r.cpus, r.end - r.start) for r in reservations] == [("s-1", 4, timedelta(hours=2))]
-    assert cores == 16
+    # The partitions' MaxMemPerCPU is NODE_MEMORY_MB / NODE_CPUS (INFRA images/slurm/entrypoint.sh).
+    assert (size.cpus, size.memory_mb, size.memory_mb_per_cpu) == (22, 103334, 4697)
     assert seen == [("/slurm/v0.0.45/reservations/", "scripts-api"), ("/slurm/v0.0.45/nodes/", "scripts-api")]
+
+
+async def test_new_cores_for_a_pending_job_bring_their_memory_and_per_node_minimum():
+    seen = []
+
+    def handler(request):
+        seen.append((request.method, request.url.path, request.headers["X-SLURM-USER-NAME"], request.content))
+        return httpx.Response(200, json={"errors": []})
+
+    client = client_with(handler)
+    await client.set_cpus(27, 4, 2486, "vittorfp")
+    await client.close()
+    # Job 27 (2026-12-04) went from 16 to 4 cores with cpus_per_task alone and kept MinCPUsNode=16
+    # and 16 cores' memory: it never fit the node.
+    assert [(m, p, u) for m, p, u, _ in seen] == [("POST", "/slurm/v0.0.45/job/27", "vittorfp")]
+    assert json.loads(seen[0][3]) == {
+        "cpus_per_task": 4,
+        "minimum_cpus": 4,
+        "minimum_cpus_per_node": 4,
+        "memory_per_cpu": {"set": True, "infinite": False, "number": 2486},
+    }
 
 
 async def test_a_reservation_is_the_body_the_infra_queue_test_sends():

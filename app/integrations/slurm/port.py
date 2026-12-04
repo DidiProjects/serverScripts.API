@@ -31,6 +31,20 @@ class JobInfo:
     exit_code: str | None = None  # "<code>:<signal>"
     cpus: int | None = None
     qos: str | None = None
+    reason: str | None = None  # why a pending job waits (Resources, Priority, BadConstraints, ...)
+
+
+@dataclass(frozen=True)
+class NodeSize:
+    """What Slurm gives a partition: its cores and memory (slurm.conf NODE_CPUS, NODE_MEMORY_MB)."""
+
+    cpus: int
+    memory_mb: int
+
+    @property
+    def memory_mb_per_cpu(self) -> int:
+        # The partitions' MaxMemPerCPU, computed the same way (INFRA images/slurm/entrypoint.sh).
+        return self.memory_mb // self.cpus if self.cpus else 0
 
 
 @dataclass(frozen=True)
@@ -80,8 +94,8 @@ class Slurm(Protocol):
         """Every reservation, as the operator identity (free periods)."""
         ...
 
-    async def partition_cpus(self, partition: str) -> int:
-        """The cores of the nodes in `partition`, as the operator identity."""
+    async def partition_size(self, partition: str) -> NodeSize:
+        """The cores and memory of the nodes in `partition`, as the operator identity."""
         ...
 
     async def create_reservation(
@@ -107,8 +121,8 @@ class Slurm(Protocol):
         lower their own."""
         ...
 
-    async def set_cpus(self, job_id: int, cpus: int, as_user: str) -> None:
-        """The cores of the person's pending job; memory follows them (decision 12.22)."""
+    async def set_cpus(self, job_id: int, cpus: int, memory_mb_per_cpu: int, as_user: str) -> None:
+        """The cores of the person's pending job and, with them, its memory (decision 12.22)."""
         ...
 
     async def set_comment(self, job_id: int, comment: str) -> None:

@@ -6,6 +6,7 @@ from sqlalchemy import text
 
 from app.domain.availability import align_up
 from app.integrations.slurm.port import Reservation
+from app.services import node
 from app.services.sessions import build_session_service, end_warnings
 from tests.conftest import bearer
 
@@ -123,9 +124,15 @@ async def test_a_waiting_session_changes_its_cores_in_its_place(client, fakes, p
     assert reply.status_code == 200, reply.text
     assert (reply.json()["cpus"], reply.json()["memory_mb"], reply.json()["state"]) == (1, 2457, "queued")
     assert slurm.jobs[job_id][2].cpus == 1
+    # The job's memory goes with its cores: job 27 kept 16 cores' worth and never fit (2026-12-04).
+    assert slurm.job_memory_per_cpu[job_id] == 2457
     assert (
         await scalar(db_sessions, "SELECT count(*) FROM audit_events WHERE action = 'session.resized'") == 1
     )
+    slurm.node_cpus["ide"] = 3
+    node.forget()
+    beyond = await resize(4)
+    assert (beyond.json()["code"], beyond.json()["cpus"]) == ("limit_exceeded", [1, 3])
 
     slurm.set_state(job_id, "RUNNING", start_time=datetime.now(UTC))
     running = await resize(2)

@@ -34,6 +34,7 @@ from app.api.v1.integrations import (
 from app.core.auth import ServiceVerifier, TokenVerifier
 from app.infrastructure.database.session import get_db
 from app.main import create_app
+from app.services import node
 from tests.fakes.authentik import FakeAuthentik
 from tests.fakes.jupyterhub import FakeHub
 from tests.fakes.keys import FakeKeyStore
@@ -135,6 +136,9 @@ def app(db_sessions):
     app.dependency_overrides[get_db] = test_db
     app.dependency_overrides[get_verifier] = lambda: verifier
     app.dependency_overrides[get_authentik] = lambda: directory
+    # /v1/me reads the node size: no test reaches a real slurmrestd (`fakes` replaces this one).
+    idle_slurm = FakeSlurm()
+    app.dependency_overrides[get_slurm] = lambda: idle_slurm
     app.state.fake_authentik = directory
     return app
 
@@ -292,3 +296,11 @@ def project_service(db, authentik, slurm=None, mailer=None):
         IdNumbering(10000, 20000),
         "https://web.test/scripts",
     )
+
+
+@pytest.fixture(autouse=True)
+def _fresh_node_size():
+    """The node size is cached per process; each test reads its own fake Slurm."""
+    node.forget()
+    yield
+    node.forget()

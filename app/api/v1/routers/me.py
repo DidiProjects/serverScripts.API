@@ -1,9 +1,12 @@
-from fastapi import APIRouter
+from typing import Annotated
+
+from fastapi import APIRouter, Depends
 
 from app.api.v1.dependencies import CurrentPerson, Db
-from app.core.config import get_settings
+from app.api.v1.integrations import get_slurm
 from app.domain.ides import CATALOG
 from app.domain.schemas.me import IdeOption, Me
+from app.integrations.slurm.port import Slurm
 from app.repositories.projects import ProjectRepository
 from app.repositories.settings import SettingsRepository
 from app.services.me import MeService
@@ -12,10 +15,8 @@ router = APIRouter(prefix="/v1", tags=["me"])
 
 
 @router.get("/me")
-async def me(person: CurrentPerson, db: Db) -> Me:
-    service = MeService(
-        ProjectRepository(db), SettingsRepository(db), get_settings().SESSION_MEMORY_MB_PER_CPU
-    )
+async def me(person: CurrentPerson, db: Db, slurm: Annotated[Slurm, Depends(get_slurm)]) -> Me:
+    service = MeService(ProjectRepository(db), SettingsRepository(db), slurm)
     return await service.describe(person)
 
 
