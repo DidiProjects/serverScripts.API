@@ -10,7 +10,7 @@ import base64
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import InvalidRequest, NotFound, QuotaExceeded
@@ -21,6 +21,7 @@ from app.integrations.storage_gateway.port import GatewayRefused, StorageGateway
 from app.repositories.people import PeopleRepository
 from app.services.audit import Actor, AuditService, path_hash
 from app.services.files import refused
+from app.services.usage import ProjectUsage
 
 MAX_PART = 16 * 1024 * 1024
 LIFETIME = timedelta(hours=24)
@@ -48,12 +49,14 @@ class UploadService:
         people: PeopleRepository,
         audit: AuditService,
         keys: KeyStore,
+        usage: ProjectUsage,
     ):
         self.db = db
         self.gateway = gateway
         self.people = people
         self.audit = audit
         self.keys = keys
+        self.usage = usage
 
     # The project's key goes with every call: the gateway opens an encrypted project only for it.
     async def _call(self, op: str, slug: str, username: str, **fields):
@@ -136,12 +139,9 @@ class UploadService:
             if new_offset < upload.length:
                 return new_offset
             done = await self._call("upload_commit", project.slug, person.username, upload_id=str(upload_id))
-            usage = await self._call("usage", project.slug, person.username)
         except GatewayRefused as error:
             raise refused(error) from None
-        await self.db.execute(
-            update(ProjectRow).where(ProjectRow.id == project.id).values(used_bytes=usage["bytes"])
-        )
+        await self.usage.measure(project)
         await self.audit.record(
             Actor("person", upload.person_id),
             "file.uploaded",

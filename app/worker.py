@@ -60,6 +60,7 @@ from app.services.sessions import (
     usage_report,
 )
 from app.services.storage import ProjectStorage
+from app.services.usage import ProjectUsage
 from app.services.webhooks import deliver, started_reservations
 
 log = get_logger(__name__)
@@ -95,7 +96,9 @@ def reconcile_projects_task(authentik: Authentik, slurm: Slurm) -> Task:
 
 def project_storage_task(keys: KeyStore, gateway: StorageGateway) -> Task:
     async def run(db: AsyncSession) -> object:
-        return await ProjectStorage(ProjectRepository(db), keys, gateway).run()
+        projects = ProjectRepository(db)
+        usage = ProjectUsage(projects, gateway, Notifier(db, get_mailer()))
+        return await ProjectStorage(projects, keys, gateway, usage).run()
 
     return Task("project_storage", 60, run)
 

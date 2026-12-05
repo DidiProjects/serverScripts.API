@@ -14,6 +14,7 @@ ANA = ("ana", [])
 @pytest.fixture
 async def files_project(db_sessions, storage, project):
     storage.add_project("painel", {"ana": 10001, "bia": 10002})
+    storage.created["painel"] = {"key": "k", "limit": 20 * 1024**3}
     await storage_ready(db_sessions, "painel")
     return storage
 
@@ -46,7 +47,8 @@ async def test_members_organize_files_as_themselves(client, files_project):
         "/v1/projects/painel/files/delete", json={"paths": ["crus"]}, headers=bearer(*ANA)
     )
     assert deleted.json() == {"count": 1}
-    assert all(person == "ana" for _, _, person in storage.calls)
+    # Every operation on files runs as ana; only the measuring after a delete runs as no one.
+    assert {(op, person) for op, _, person in storage.calls if person != "ana"} == {("quota", "")}
 
 
 async def test_others_get_404_and_the_gateway_is_never_asked(client, files_project):
@@ -147,3 +149,42 @@ async def test_another_person_s_running_session_blocks_rename_move_delete_not_up
         headers=bearer("bia", ANA[1]),
     )
     assert bia.status_code == 200
+
+
+async def test_a_delete_measures_the_project_again_and_says_so(client, files_project, db_sessions):
+    storage = files_project
+    storage.files["painel"]["dados.csv"] = {"type": "file", "size": 4096, "mtime": 0, "uid": 10001}
+    async with db_sessions() as db:
+        await db.execute(text("UPDATE projects SET used_bytes = 4096 WHERE slug = 'painel'"))
+        await db.commit()
+
+    deleted = await client.post(
+        "/v1/projects/painel/files/delete", json={"paths": ["dados.csv"]}, headers=bearer(*ANA)
+    )
+
+    assert deleted.status_code == 200
+    async with db_sessions() as db:
+        used = await db.scalar(text("SELECT used_bytes FROM projects WHERE slug = 'painel'"))
+        events = (await db.execute(text("SELECT audience, type, payload FROM events_outbox"))).all()
+    assert used == 0
+    assert [(e.type, e.payload) for e in events] == [
+        ("project.usage_changed", {"project": "painel", "used": 0, "quota": 21474836480})
+    ]
+    assert events[0].audience == {"project": "painel", "admin": True}
+
+
+async def test_a_delete_stands_when_the_measure_fails(client, files_project, db_sessions):
+    storage = files_project
+    storage.files["painel"]["dados.csv"] = {"type": "file", "size": 4096, "mtime": 0, "uid": 10001}
+    original = storage.platform
+
+    async def broken(op, project, key=None, **fields):
+        storage.fail_next = "io_error"
+        return await original(op, project, key, **fields)
+
+    storage.platform = broken
+    deleted = await client.post(
+        "/v1/projects/painel/files/delete", json={"paths": ["dados.csv"]}, headers=bearer(*ANA)
+    )
+    assert deleted.json() == {"count": 1}
+    assert "dados.csv" not in storage.files["painel"]

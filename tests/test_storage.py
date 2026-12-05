@@ -8,10 +8,13 @@ from app.core.principal import Person
 from app.integrations.authentik.port import AuthentikUser
 from app.integrations.openbao.client import KeyStoreError
 from app.repositories.projects import ProjectRepository
+from app.services.notifications import Notifier
 from app.services.storage import ProjectStorage
+from app.services.usage import ProjectUsage
 from tests.conftest import project_service
 from tests.fakes.authentik import FakeAuthentik
 from tests.fakes.keys import FakeKeyStore
+from tests.fakes.mail import FakeMailer
 from tests.fakes.storage_gateway import FakeStorageGateway
 
 NOW = datetime(2026, 11, 30, 12, 0, tzinfo=UTC)
@@ -29,7 +32,9 @@ async def sync(db_sessions, *slugs):
 
 async def provision(db_sessions, keys, gateway):
     async with db_sessions() as db:
-        result = await ProjectStorage(ProjectRepository(db), keys, gateway).run(NOW)
+        projects = ProjectRepository(db)
+        usage = ProjectUsage(projects, gateway, Notifier(db, FakeMailer()))
+        result = await ProjectStorage(projects, keys, gateway, usage).run(NOW)
         await db.commit()
     return result
 
@@ -99,3 +104,23 @@ async def test_usage_comes_from_what_the_gateway_counts(db_sessions):
     gateway.fail_next = "io_error"
     assert (await provision(db_sessions, keys, gateway)).measured == 0
     assert (await ready(db_sessions))["painel"][1] == 4096
+
+
+async def test_a_change_in_usage_is_announced_once(db_sessions):
+    await sync(db_sessions, "painel")
+    keys, gateway = FakeKeyStore(), FakeStorageGateway()
+    await provision(db_sessions, keys, gateway)
+    gateway.files["painel"]["dados.csv"] = {"type": "file", "size": 4096, "mtime": 0, "uid": 10001}
+
+    await provision(db_sessions, keys, gateway)
+    await provision(db_sessions, keys, gateway)
+
+    async with db_sessions() as db:
+        events = (
+            await db.execute(
+                text("SELECT audience, payload FROM events_outbox WHERE type = 'project.usage_changed'")
+            )
+        ).all()
+    assert [(e.audience, e.payload) for e in events] == [
+        ({"project": "painel", "admin": True}, {"project": "painel", "used": 4096, "quota": 21474836480})
+    ]

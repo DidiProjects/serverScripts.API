@@ -20,6 +20,7 @@ def meta(path: str) -> str:
 @pytest.fixture
 async def files_project(db_sessions, storage, project):
     storage.add_project("painel", {"ana": 10001, "bia": 10002})
+    storage.created["painel"] = {"key": "k", "limit": 20 * 1024**3}
     return storage
 
 
@@ -65,7 +66,9 @@ async def test_an_upload_resumes_and_lands_in_place(client, files_project, db_se
         used = await db.scalar(text("SELECT used_bytes FROM projects WHERE slug = 'painel'"))
     assert [(a[0], a[2]) for a in audit] == [("file.uploaded", 10)]
     assert "salarios" not in json.dumps([list(map(str, a)) for a in audit])
+    # What the quota counts (the gateway's `quota`), the same number the worker keeps.
     assert (left, used) == (0, 10)
+    assert ("quota", "painel", "") in storage.calls
 
 
 async def test_the_database_never_holds_the_name(client, files_project, db_sessions):
