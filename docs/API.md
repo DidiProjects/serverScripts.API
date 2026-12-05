@@ -353,6 +353,7 @@ pertence a ele.
 | `project.locked`, `project.unlocked` | membros do projeto | `by`, `until` |
 | `upload.completed` | membros do projeto | `path`, `size` |
 | `project.closed` | membros do projeto | — |
+| `project.usage_changed` | membros do projeto e admin | `used`, `quota` (bytes, como o XFS conta) |
 | `reservation.started`, `reservation.ended` | todos | `cpus`, `until` (sem dizer de quem) |
 | `admin.queue_changed`, `admin.egress_alert` | admin | metadados |
 

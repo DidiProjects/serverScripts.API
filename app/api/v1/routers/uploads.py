@@ -6,13 +6,17 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Header, Request, Response
 
 from app.api.v1.dependencies import CurrentPerson, Db, MemberProject
-from app.api.v1.integrations import get_key_store, get_storage_gateway
+from app.api.v1.integrations import get_key_store, get_mailer, get_storage_gateway
 from app.core.errors import AppError, InvalidRequest
+from app.integrations.mail.port import Mailer
 from app.integrations.openbao.client import KeyStore
 from app.integrations.storage_gateway.port import StorageGateway
 from app.repositories.people import PeopleRepository
+from app.repositories.projects import ProjectRepository
 from app.services.audit import AuditService
+from app.services.notifications import Notifier
 from app.services.uploads import MAX_PART, UploadService, destination
+from app.services.usage import ProjectUsage
 
 router = APIRouter(prefix="/v1/projects/{slug}/uploads", tags=["uploads"])
 TUS = {"Tus-Resumable": "1.0.0"}
@@ -26,8 +30,10 @@ def service(
     db: Db,
     gateway: Annotated[StorageGateway, Depends(get_storage_gateway)],
     keys: Annotated[KeyStore, Depends(get_key_store)],
+    mailer: Annotated[Mailer, Depends(get_mailer)],
 ) -> UploadService:
-    return UploadService(db, gateway, PeopleRepository(db), AuditService(db), keys)
+    usage = ProjectUsage(ProjectRepository(db), gateway, Notifier(db, mailer))
+    return UploadService(db, gateway, PeopleRepository(db), AuditService(db), keys, usage)
 
 
 Uploads = Annotated[UploadService, Depends(service)]
