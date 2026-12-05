@@ -22,6 +22,7 @@ from app.integrations.storage_gateway.port import GatewayRefused, StorageGateway
 from app.repositories.people import PeopleRepository
 from app.repositories.sessions import SessionRepository
 from app.services.audit import Actor, AuditService, path_hash
+from app.services.usage import ProjectUsage
 
 log = get_logger(__name__)
 
@@ -70,12 +71,14 @@ class FileService:
         audit: AuditService,
         sessions: SessionRepository,
         keys: KeyStore,
+        usage: ProjectUsage,
     ) -> None:
         self.gateway = gateway
         self.people = people
         self.audit = audit
         self.sessions = sessions
         self.keys = keys
+        self.usage = usage
 
     async def _not_in_another_session(self, project: ProjectRow, person: Person) -> None:
         """Decision 12.17: while someone else's session runs in the project, the others may still
@@ -144,4 +147,5 @@ class FileService:
         await self._not_in_another_session(project, person)
         reply = await self._call("delete", project, person, paths=paths)
         await self._audit(person, "file.deleted", project, paths)
+        await self.usage.measure(project)
         return reply.get("deleted", len(paths))
