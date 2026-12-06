@@ -85,29 +85,63 @@ class TokenVerifier:
         )
 
 
+def applications_url(issuer: str) -> str:
+    """https://auth.example/application/o/ from any application's issuer under it."""
+    return issuer.rstrip("/").rsplit("/", 1)[0] + "/"
+
+
 class ServiceVerifier:
-    """Client-credentials tokens of authentik's services provider (docs/ARQUITETURA.md, 4.1): the
-    client is the token's `azp` (authentik's client id)."""
+    """Client-credentials tokens of authentik (docs/ARQUITETURA.md, 4.1).
 
-    def __init__(self, issuer: str, audience: str, key_for: KeyResolver | None = None):
-        self._people = TokenVerifier(issuer, audience, "", key_for)
-        self.issuer, self.audience = issuer, audience
+    authentik signs each one with the issuer of the service's own application and sets
+    aud = azp = that provider's client id (measured 2026-12-06 on a real token). There is no shared
+    issuer or audience to check against, so each registered client pins its application: the
+    token's unverified azp only picks which client's issuer it must match, and nothing is fetched
+    for an azp that is not registered.
+    """
 
-    async def client(self, token: str) -> ServiceClient:
+    INVALID = "Token de serviço inválido ou expirado."
+
+    def __init__(self, applications: str, key_for: Callable[[str, str], Any] | None = None):
+        self.applications = applications.rstrip("/") + "/"
+        self._jwks: dict[str, jwt.PyJWKClient] = {}
+        self._key_for = key_for or self._jwks_key
+
+    def issuer(self, application: str) -> str:
+        return f"{self.applications}{application}/"
+
+    def _jwks_key(self, issuer: str, token: str) -> Any:
+        client = self._jwks.get(issuer)
+        if client is None:
+            client = self._jwks[issuer] = jwt.PyJWKClient(
+                f"{issuer}jwks/", cache_keys=True, lifespan=3600, headers={"User-Agent": JWKS_USER_AGENT}
+            )
+        return client.get_signing_key_from_jwt(token).key
+
+    def claimed_client(self, token: str) -> str:
         try:
-            key = await asyncio.to_thread(self._people._key_for, token)
+            claims = jwt.decode(token, options={"verify_signature": False})
+        except jwt.PyJWTError as error:
+            raise Unauthorized(self.INVALID) from error
+        client_id = claims.get("azp")
+        if not isinstance(client_id, str) or not client_id:
+            raise Unauthorized("Token de serviço sem azp.")
+        return client_id
+
+    async def client(self, token: str, application: str) -> ServiceClient:
+        issuer = self.issuer(application)
+        try:
+            key = await asyncio.to_thread(self._key_for, issuer, token)
             claims = jwt.decode(
                 token,
                 key,
                 algorithms=ALGORITHMS,
-                audience=self.audience,
-                issuer=self.issuer,
+                issuer=issuer,
                 leeway=LEEWAY_SECONDS,
-                options={"require": ["exp", "iat", "iss", "aud"]},
+                options={"require": ["exp", "iat", "iss", "aud", "azp"], "verify_aud": False},
             )
         except (jwt.PyJWTError, OSError) as error:
-            raise Unauthorized("Token de serviço inválido ou expirado.") from error
-        client_id = claims.get("azp") or claims.get("client_id")
-        if not isinstance(client_id, str) or not client_id:
-            raise Unauthorized("Token de serviço sem azp.")
-        return ServiceClient(client_id=client_id)
+            raise Unauthorized(self.INVALID) from error
+        if claims["aud"] != claims["azp"]:
+            raise Unauthorized(self.INVALID)
+        return ServiceClient(client_id=claims["azp"])

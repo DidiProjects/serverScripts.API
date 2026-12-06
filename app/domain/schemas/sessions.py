@@ -41,6 +41,8 @@ class SessionRequest(_Duration):
     project: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{1,62}$")
     ide: Ide
     cpus: int = Field(gt=0, le=256)
+    # People's sessions get no GPU yet (only service sessions do): anything but 0 is refused.
+    gpus: int = Field(default=0, ge=0, le=8)
     mode: Literal["asap", "scheduled"] = "asap"
     # RFC 3339 with its offset: a time without one would be read in the server's zone.
     start: AwareDatetime | None = None

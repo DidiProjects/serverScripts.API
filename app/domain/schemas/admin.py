@@ -1,6 +1,7 @@
 """/v1/admin/* answers: metadata only, never a file's name, path or content (CLAUDE.md;
 tests/security/test_admin_schemas.py walks them)."""
 
+import re
 import uuid
 from datetime import datetime, timedelta
 from typing import Any, Literal
@@ -160,6 +161,7 @@ class AuditRecord(BaseModel):
 class ClientView(BaseModel):
     id: uuid.UUID
     authentik_client_id: str
+    authentik_application: str | None
     name: str
     slurm_account: str
     client_class: str
@@ -177,6 +179,8 @@ class ClientRegistered(ClientView):
 
 class ClientCreate(BaseModel):
     authentik_client_id: str = Field(min_length=1, max_length=200)
+    # The slug of the service's application in authentik: its tokens' issuer.
+    authentik_application: str = Field(pattern=r"^[A-Za-z0-9_-]{1,100}$")
     name: str = Field(min_length=1, max_length=120)
     slurm_account: str = Field(pattern=r"^[a-z][a-z0-9_-]{1,39}$")
     client_class: Literal["normal", "fundo"] = "normal"
@@ -186,8 +190,49 @@ class ClientCreate(BaseModel):
     callback_url: str | None = Field(default=None, pattern=r"^https://[^\s]{4,500}$")
 
 
+class ServiceImageCreate(BaseModel):
+    """One option of a service a client may open as a session (INFRA plan 5.10): an image pinned by
+    digest (the VM converts it with infra/service-image.sh), its models and the resources it needs.
+    Opening tries the options by `preference`; one with no GPUs always fits."""
+
+    name: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,62}$")
+    preference: int = Field(default=1, ge=1, le=9)
+    image_ref: str = Field(pattern=r"^ghcr\.io/didiprojects/[a-z0-9][a-z0-9._-]*@sha256:[0-9a-f]{64}$")
+    models: list[str] = Field(default=[], max_length=8)
+    health_route: str = Field(default="/health", pattern=r"^/[A-Za-z0-9/._-]{0,200}$")
+    gpus: int = Field(default=0, ge=0, le=8)
+    cpus: int = Field(gt=0, le=256)
+    max_minutes: int = Field(gt=0, le=720)
+    idle_minutes: int = Field(gt=0, le=720)
+
+    @field_validator("models")
+    @classmethod
+    def model_names(cls, models: list[str]) -> list[str]:
+        # The node binds /srv/exec/models/<name>: a plain name, never a way out of that folder.
+        if any(not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", model) for model in models):
+            raise ValueError("model names are plain file names")
+        return models
+
+
+class ServiceImageView(BaseModel):
+    id: uuid.UUID
+    name: str
+    image_ref: str
+    digest: str
+    models: list[str]
+    health_route: str
+    preference: int
+    gpus: int
+    cpus: int
+    max_minutes: int
+    idle_minutes: int
+    state: str
+    created_at: datetime
+
+
 class ClientChange(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=120)
+    authentik_application: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,100}$")
     client_class: Literal["normal", "fundo"] | None = None
     weekly_hours: float | None = Field(default=None, gt=0, le=168)
     max_reservation_cpus: int | None = Field(default=None, gt=0, le=256)

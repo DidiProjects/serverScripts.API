@@ -6,6 +6,7 @@ call. Success is judged by the body's `errors`, never by the status alone: measu
 The request bodies are the ones the INFRA queue test sends to the real slurmrestd.
 """
 
+import re
 from datetime import UTC, datetime
 from typing import Any
 
@@ -36,6 +37,24 @@ def _number(value: Any) -> int | None:
             return None
         return value.get("number")
     return value if isinstance(value, int) else None
+
+
+# A node in any of these takes no new job: its GPUs are not on offer.
+UNUSABLE = {"DOWN", "DRAIN", "FAIL", "FUTURE", "NOT_RESPONDING"}
+
+
+def _gpus(gres: Any) -> int:
+    """GPUs in slurmrestd's gres strings: "gpu:2", "gpu:gtx1660:1(S:0)", "gpu:0(IDX:N/A)"; a type
+    with no count is one."""
+    if not isinstance(gres, str):
+        return 0
+    total = 0
+    for item in re.sub(r"\([^)]*\)", "", gres).split(","):
+        parts = item.strip().split(":")
+        if parts[0] != "gpu":
+            continue
+        total += int(parts[-1]) if len(parts) > 1 and parts[-1].isdigit() else 1
+    return total
 
 
 def _time(value: Any) -> datetime | None:
@@ -148,6 +167,8 @@ class SlurmClient:
                 "environment": [f"{k}={v}" for k, v in {"PATH": "/usr/bin:/bin", **job.environment}.items()],
             }
         }
+        if job.gpus:
+            body["job"]["tres_per_job"] = f"gres/gpu:{job.gpus}"
         reply = await self._call("POST", "/job/submit", as_user, json=body)
         return int(reply["job_id"])
 
@@ -186,6 +207,14 @@ class SlurmClient:
             cpus=sum(_number(node.get("cpus")) or 0 for node in nodes),
             memory_mb=sum(_number(node.get("real_memory")) or 0 for node in nodes),
         )
+
+    async def free_gpus(self, partition: str) -> int:
+        free = 0
+        for node in await self._partition_nodes(partition):
+            if UNUSABLE & set(node.get("state") or []):
+                continue
+            free += max(_gpus(node.get("gres")) - _gpus(node.get("gres_used")), 0)
+        return free
 
     async def _partition_nodes(self, partition: str) -> list[dict[str, Any]]:
         reply = await self._call("GET", "/nodes/", self.operator)

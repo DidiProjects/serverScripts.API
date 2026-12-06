@@ -39,6 +39,8 @@ from app.domain.schemas.admin import (
     IdeImage,
     ProjectChange,
     Server,
+    ServiceImageCreate,
+    ServiceImageView,
     SettingsView,
 )
 from app.domain.schemas.packages import PackageLists, PackageListUpdate, Runtime
@@ -61,6 +63,7 @@ from app.services.clients import AdminClients
 from app.services.egress import EgressService
 from app.services.history import HistoryService, Kind
 from app.services.llm_batches import LlmBatches
+from app.services.service_sessions import AdminServiceImages
 from app.services.sessions import build_session_service
 
 router = APIRouter(prefix="/v1/admin", tags=["admin"])
@@ -226,6 +229,7 @@ def _client(row) -> ClientView:
     return ClientView(
         id=row.id,
         authentik_client_id=row.authentik_client_id,
+        authentik_application=row.authentik_application,
         name=row.name,
         slurm_account=row.slurm_account,
         client_class=row.client_class,
@@ -253,6 +257,39 @@ async def change_client(
     client_id: uuid.UUID, body: ClientChange, admin: Admin, service: Clients
 ) -> ClientView:
     return _client(await service.change(admin, client_id, body.model_dump(exclude_unset=True)))
+
+
+def service_images(db: Db) -> AdminServiceImages:
+    return AdminServiceImages(db, AuditService(db))
+
+
+Images = Annotated[AdminServiceImages, Depends(service_images)]
+
+
+async def _admin_actor(db, admin) -> Actor:
+    row = await PeopleRepository(db).by_username(admin.username)
+    return Actor("admin", row.id if row else None)
+
+
+@router.get("/clients/{client_id}/service-images")
+async def client_service_images(client_id: uuid.UUID, admin: Admin, images: Images) -> list[ServiceImageView]:
+    return [
+        ServiceImageView.model_validate(row, from_attributes=True) for row in await images.list(client_id)
+    ]
+
+
+@router.post("/clients/{client_id}/service-images", status_code=201)
+async def register_service_image(
+    client_id: uuid.UUID, body: ServiceImageCreate, admin: Admin, db: Db, images: Images
+) -> ServiceImageView:
+    row = await images.register(await _admin_actor(db, admin), client_id, body.model_dump())
+    return ServiceImageView.model_validate(row, from_attributes=True)
+
+
+@router.delete("/service-images/{image_id}", status_code=204)
+async def retire_service_image(image_id: uuid.UUID, admin: Admin, db: Db, images: Images) -> None:
+    """Retired, the image can no longer be opened; sessions running keep it until they end."""
+    await images.retire(await _admin_actor(db, admin), image_id)
 
 
 def admin_batches(

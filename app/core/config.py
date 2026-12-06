@@ -18,12 +18,11 @@ class Settings(BaseSettings):
 
     DATABASE_URL: str = "postgresql+asyncpg://scripts:dev@localhost:5433/scripts"
 
-    # People's tokens (authentik OIDC provider "serverscripts"); services' tokens (client
-    # credentials). Keys come from <issuer>jwks/.
+    # People's tokens (authentik OIDC provider "serverscripts"). Keys come from <issuer>jwks/.
+    # Services' tokens are checked against the application registered for each client, under the
+    # same authentik's /application/o/.
     AUTHENTIK_ISSUER: str = ""
     SCRIPTS_AUDIENCE: str = "serverscripts"
-    SERVICES_ISSUER: str = ""
-    SCRIPTS_SERVICES_AUDIENCE: str = "serverscripts-services"
     AUTHENTIK_API_URL: str = ""
     AUTHENTIK_API_TOKEN_FILE: str = ""
     ADMIN_GROUP: str = "serverscripts:admin"
@@ -58,6 +57,10 @@ class Settings(BaseSettings):
     LLM_DIR: str = "/srv/exec/llm"
     LLM_SLURM_USER: str = "scripts-llm"
     LLM_CPUS: int = 8
+    # Service sessions (INFRA plan 5.10): the Slurm user their jobs run as, and the node the API
+    # relays to (the node's firewall lets only this API reach the services' ports).
+    SERVICE_SLURM_USER: str = "scripts-svc"
+    SERVICE_NODE_HOST: str = "exec-node"
 
     STORAGE_GATEWAY_SOCKET: str = "/run/storage-gateway/gw.sock"
 

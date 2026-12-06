@@ -108,7 +108,13 @@ async def test_refusals(client, fakes, project, files, db_sessions):
     )
     assert (too_long.status_code, too_long.json()["code"]) == (422, "limit_exceeded")
     batch = (await client.post("/v1/llm/batches", json={"items": ITEMS}, headers=service())).json()
-    await register(client, authentik_client_id="outro", name="outro", slurm_account="svc-outro")
+    await register(
+        client,
+        authentik_client_id="outro",
+        authentik_application="outro",
+        name="outro",
+        slurm_account="svc-outro",
+    )
     assert (await client.get(f"/v1/llm/batches/{batch['id']}", headers=service("outro"))).status_code == 404
     async with db_sessions() as db:
         assert await db.scalar(text("SELECT count(*) FROM llm_batches")) == 1

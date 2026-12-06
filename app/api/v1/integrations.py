@@ -17,6 +17,7 @@ from app.integrations.mail.client import LogMailer, SmtpMailer
 from app.integrations.mail.port import Mailer
 from app.integrations.openbao.client import KeyStore, OpenBaoKeyStore
 from app.integrations.prep_status import PrepStatus, PrepStatusFiles
+from app.integrations.service_relay import HttpServiceRelay, ServiceRelay
 from app.integrations.slurm.client import SlurmClient
 from app.integrations.slurm.port import Slurm
 from app.integrations.storage_gateway.client import StorageGatewayClient
@@ -103,6 +104,12 @@ def get_client_secrets() -> KeyStore:
         read_secret(settings.OPENBAO_SECRET_ID_FILE),
         prefix="clients",
     )
+
+
+@lru_cache
+def get_service_relay() -> ServiceRelay:
+    """Into service sessions, on the node (INFRA plan 5.10)."""
+    return HttpServiceRelay(get_settings().SERVICE_NODE_HOST)
 
 
 @lru_cache

@@ -198,5 +198,13 @@ def install(app: FastAPI) -> None:
     app.add_exception_handler(RequestValidationError, _validation_error)
 
 
+class ServiceNotReady(AppError):
+    code, status, title = "service_not_ready", 409, "Sessão de serviço não está pronta"
+
+
+class ServiceUnreachable(AppError):
+    code, status, title = "service_unreachable", 502, "O serviço não respondeu"
+
+
 class PlatformUnavailable(AppError):
     code, status, title = "platform_unavailable", 503, "Plataforma indisponível"
