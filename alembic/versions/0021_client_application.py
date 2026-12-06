@@ -4,14 +4,14 @@ aud = azp = its client id, so the issuer a service's tokens must carry is kept p
 
 Existing clients get none and are refused until the admin sets it.
 
-Revision ID: 0020
-Revises: 0019
+Revision ID: 0021
+Revises: 0020
 """
 
 from alembic import op
 
-revision = "0020"
-down_revision = "0019"
+revision = "0021"
+down_revision = "0020"
 branch_labels = None
 depends_on = None
 
