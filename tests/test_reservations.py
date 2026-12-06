@@ -46,6 +46,15 @@ async def register(client, **changes):
     return reply.json()
 
 
+def next_week(hours=2):
+    """Next week's Monday at 10:00 UTC: within the booking lead whatever the day, and the rest of
+    that calendar week ahead of it (the weekly quota counts from Monday; "now + hours" crossed into
+    the next week on Sunday evenings)."""
+    today = datetime.now(UTC).replace(hour=10, minute=0, second=0, microsecond=0)
+    start = today + timedelta(days=7 - today.weekday())
+    return start, start + timedelta(hours=hours)
+
+
 def period(hours_ahead=2, hours=2):
     start = align_up(datetime.now(UTC) + timedelta(hours=hours_ahead), timedelta(minutes=30))
     return start, start + timedelta(hours=hours)
@@ -84,7 +93,7 @@ async def test_a_reservation_leaves_the_free_periods(client, fakes, project, db_
 
 async def test_limits_quota_and_conflicts(client, fakes, project, db_sessions):
     await register(client, max_reservation_cpus=8, weekly_hours=4)
-    start, end = period(hours=2)
+    start, end = next_week(hours=2)
 
     def book(s, e, cpus):
         return client.post(
