@@ -2,6 +2,7 @@
 
 import json
 import time
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import httpx
@@ -295,3 +296,47 @@ async def test_account_users_are_set_to_exactly_the_members():
         "user": {},
     }
     assert seen[3][2] == {"account": "proj-painel", "user": "bruno", "cluster": "exec"}
+
+
+async def test_a_gpu_job_asks_slurm_for_its_gpus_and_a_cpu_job_does_not():
+    bodies = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(json.loads(request.content)["job"])
+        return httpx.Response(200, json={"job_id": 1, "errors": []})
+
+    client = client_with(handler)
+    await client.submit(replace(SPEC, gpus=2), "scripts-svc")
+    await client.submit(SPEC, "scripts-svc")
+    await client.close()
+    assert bodies[0]["tres_per_job"] == "gres/gpu:2"
+    assert "tres_per_job" not in bodies[1]
+
+
+async def test_free_gpus_are_the_usable_nodes_gpus_not_in_use():
+    nodes = [
+        {
+            "name": "a",
+            "partitions": ["svc"],
+            "state": ["MIXED"],
+            "gres": "gpu:gtx1660:2(S:0)",
+            "gres_used": "gpu:gtx1660:1(IDX:0)",
+        },
+        {
+            "name": "b",
+            "partitions": ["svc"],
+            "state": ["IDLE"],
+            "gres": "gpu:1",
+            "gres_used": "gpu:0(IDX:N/A)",
+        },
+        {"name": "c", "partitions": ["svc"], "state": ["IDLE", "DRAIN"], "gres": "gpu:4", "gres_used": ""},
+        {"name": "d", "partitions": ["ide"], "state": ["IDLE"], "gres": "gpu:4", "gres_used": ""},
+        {"name": "e", "partitions": ["svc"], "state": ["IDLE"], "gres": "", "gres_used": ""},
+    ]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"nodes": nodes, "errors": []})
+
+    client = client_with(handler)
+    assert await client.free_gpus("svc") == 2
+    await client.close()
