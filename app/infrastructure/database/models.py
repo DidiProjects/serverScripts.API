@@ -7,7 +7,7 @@ from decimal import Decimal
 from typing import Any, ClassVar
 
 from sqlalchemy import BigInteger, DateTime, ForeignKey, Numeric, Text
-from sqlalchemy.dialects.postgresql import INET, JSONB, TSTZRANGE, UUID
+from sqlalchemy.dialects.postgresql import ARRAY, INET, JSONB, TSTZRANGE, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -236,3 +236,43 @@ class LlmBatchRow(Base):
     callback_url: Mapped[str | None]
     created_at: Mapped[datetime] = mapped_column(server_default="now()")
     finished_at: Mapped[datetime | None]
+
+
+class ServiceImageRow(Base):
+    __tablename__ = "service_images"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default="gen_random_uuid()"
+    )
+    client_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("clients.id"))
+    name: Mapped[str]
+    image_ref: Mapped[str]
+    digest: Mapped[str]
+    models: Mapped[list[str]] = mapped_column(ARRAY(Text), server_default="{}")
+    health_route: Mapped[str] = mapped_column(server_default="/health")
+    max_cpus: Mapped[int]
+    max_minutes: Mapped[int]
+    idle_minutes: Mapped[int]
+    state: Mapped[str] = mapped_column(server_default="active")
+    created_at: Mapped[datetime] = mapped_column(server_default="now()")
+
+
+class ServiceSessionRow(Base):
+    __tablename__ = "service_sessions"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default="gen_random_uuid()"
+    )
+    client_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("clients.id"))
+    image_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("service_images.id"))
+    state: Mapped[str]
+    end_reason: Mapped[str | None]
+    cpus: Mapped[int]
+    minutes: Mapped[int]
+    port: Mapped[int]
+    slurm_job_id: Mapped[int | None] = mapped_column(BigInteger)
+    created_at: Mapped[datetime] = mapped_column(server_default="now()")
+    started_at: Mapped[datetime | None]
+    ready_at: Mapped[datetime | None]
+    last_activity_at: Mapped[datetime | None]
+    ended_at: Mapped[datetime | None]
