@@ -266,7 +266,13 @@ async def test_a_session_runs_answers_and_is_relayed_only_when_ready(client, fak
 async def test_another_service_cannot_see_or_reach_a_session(client, fakes, relay, db_sessions):
     await registered(client)
     opened = (await open_session(client)).json()
-    await register(client, authentik_client_id="outro", name="outro", slurm_account="svc-outro")
+    await register(
+        client,
+        authentik_client_id="outro",
+        authentik_application="outro",
+        name="outro",
+        slurm_account="svc-outro",
+    )
     other = service("outro")
     assert (await client.get(f"/v1/services/{opened['id']}", headers=other)).status_code == 404
     assert (await client.get(f"/v1/services/{opened['id']}/http/health", headers=other)).status_code == 404
