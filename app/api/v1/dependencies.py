@@ -15,7 +15,7 @@ from typing import Annotated
 from fastapi import Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth import ServiceVerifier, TokenVerifier
+from app.core.auth import ServiceVerifier, TokenVerifier, applications_url
 from app.core.config import get_settings
 from app.core.errors import Forbidden, NotFound, Unauthorized
 from app.core.principal import Person
@@ -84,19 +84,22 @@ Admin = Annotated[Person, Depends(require_admin)]
 
 @lru_cache
 def get_service_verifier() -> ServiceVerifier:
-    settings = get_settings()
-    return ServiceVerifier(settings.SERVICES_ISSUER, settings.SCRIPTS_SERVICES_AUDIENCE)
+    return ServiceVerifier(applications_url(get_settings().AUTHENTIK_ISSUER))
 
 
 async def current_client(
     request: Request, db: Db, verifier: Annotated[ServiceVerifier, Depends(get_service_verifier)]
 ) -> ClientRow:
-    """An external service registered and active (roadmap 8.1); 403 otherwise."""
-    caller = await verifier.client(_bearer(request))
+    """An external service registered and active (roadmap 8.1): 401 if its token does not check
+    against the application registered for it, 403 if suspended."""
+    token = _bearer(request)
+    row = await ClientRepository(db).by_authentik_id(verifier.claimed_client(token))
+    if row is None or row.authentik_application is None:
+        raise Unauthorized(ServiceVerifier.INVALID)
+    caller = await verifier.client(token, row.authentik_application)
     request.scope.setdefault("state", {})["principal"] = caller
-    row = await ClientRepository(db).by_authentik_id(caller.client_id)
-    if row is None or row.state != "active":
-        raise Forbidden("Serviço não cadastrado ou suspenso.")
+    if row.state != "active":
+        raise Forbidden("Serviço suspenso.")
     return row
 
 

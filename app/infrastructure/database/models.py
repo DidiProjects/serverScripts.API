@@ -191,6 +191,7 @@ class ClientRow(Base):
         UUID(as_uuid=True), primary_key=True, server_default="gen_random_uuid()"
     )
     authentik_client_id: Mapped[str] = mapped_column(Text, unique=True)
+    authentik_application: Mapped[str | None]
     name: Mapped[str]
     slurm_account: Mapped[str]
     client_class: Mapped[str] = mapped_column("class", server_default="normal")
