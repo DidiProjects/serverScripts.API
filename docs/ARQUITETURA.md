@@ -242,7 +242,7 @@ ganchos aceleram; a reconciliação garante.
 | `close_projects` | 1 min | termina encerramentos de projeto que ficaram em `closing` (chave, depois arquivos) |
 | `sync_repos` | 5 min | reaplica no `git-gateway` os vínculos de `project_repos` que ele não tem (ou tem em outro modo) |
 | `follow_batches` | 30 s | lotes de IA pelo job: `running`, `preempted` (job voltou para a fila), tempo de IA somado entre execuções (passou de `max_ai_minutes`: cancela, `timed_out`), fim (`done` com todas as respostas) |
-| `follow_services` | 15 s | sessões de serviço pelo job: `starting` quando roda, `running` quando a rota de saúde da imagem responde (sem resposta em 30 min: cancela, `failed`), `idle` sem chamada repassada pelos `idle_minutes` da imagem (cancela), fim do período (`period`); cada mudança vira o webhook `service.state_changed` |
+| `follow_services` | 15 s | sessões de serviço pelo job: a previsão de início do Slurm enquanto espera na fila, `starting` quando roda, `running` quando a rota de saúde da imagem responde (sem resposta em 30 min: cancela, `failed`), `idle` sem chamada repassada pelos `idle_minutes` da imagem (cancela), fim do período (`period`); cada mudança vira o webhook `service.state_changed` |
 | `webhooks` | 30 s | `reservation.started` das reservas que começaram e entrega dos webhooks pendentes, assinados, com espera crescente |
 | `reconcile_projects` | 5 min | recoloca o grupo-espelho `exec-proj-<slug>` no authentik e a conta `proj-<slug>` no Slurm com exatamente os membros do banco |
 | `ingest_egress` | contínuo | consome os registros da camada de saída; alerta de volume (seção 9) |

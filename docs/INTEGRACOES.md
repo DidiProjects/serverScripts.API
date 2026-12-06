@@ -17,7 +17,7 @@ Padrão para todos:
 
 | Operação do port | Chamada real |
 |---|---|
-| `submit(job, as_user)` | `POST /slurm/v0.0.45/job/submit` |
+| `submit(job, as_user)` | `POST /slurm/v0.0.45/job/submit`; com GPUs, `tres_per_job: "gres/gpu:<n>"` (o `--gpus`) |
 | `get_job(id, as_user)` | `GET /slurm/v0.0.45/job/{id}` |
 | `list_jobs(since)` | `GET /slurm/v0.0.45/jobs/?update_time=` (operador) |
 | `set_time_limit(id, minutes)` | `POST /slurm/v0.0.45/job/{id}` (operador) com `{"time_limit": …}`: a pessoa só pode baixar o próprio limite; o corpo é plano, como o teste da fila do INFRA envia ao mudar o `comment` do job |
@@ -28,6 +28,7 @@ Padrão para todos:
 | `delete_reservation(name)` | `DELETE /slurm/v0.0.45/reservation/{name}` (operador); reserva inexistente não é erro |
 | `reservations()` | `GET /slurm/v0.0.45/reservations/` (operador): nome, início, fim, `core_count` |
 | `partition_size(partition)` | `GET /slurm/v0.0.45/nodes/` (operador): soma dos `cpus` e da `real_memory` dos nós da partição; a memória por núcleo é a divisão das duas, como o `MaxMemPerCPU` das partições. Lido no máximo uma vez por minuto por processo (`services/node.py`) |
+| `free_gpus(partition)` | `GET /slurm/v0.0.45/nodes/` (operador): `gres` menos `gres_used` (`gpu[:tipo]:<n>`) dos nós da partição que aceitam job (sem `DOWN`, `DRAIN`, `FAIL`, `FUTURE`, `NOT_RESPONDING`); nó sem GRES conta 0. Sem resposta do Slurm, a sessão de serviço conta 0 e vai para a opção de núcleos |
 | `set_nodes_state(partition, DRAIN / RESUME, reason)` | `POST /slurm/v0.0.45/node/{name}` (operador) com `{"state": [...], "reason": ...}`, para cada nó da partição |
 | `set_qos(id, qos)` | `POST /slurm/v0.0.45/job/{id}` (operador) com `{"qos": ...}` |
 | `job_usage(id)` | `GET /slurmdb/v0.0.45/job/{id}` (operador): `time.total` / `time.elapsed` = núcleos em média; maior `steps[].tres.requested.max` do tipo `mem` (bytes, o `MaxRSS` do `sacct`; `consumed` é a escrita em disco e não traz memória) = pico de memória; sem `elapsed`, sem passos ou com CPU e memória ainda zerados, ainda não contabilizado (a tarefa tenta de novo) |
