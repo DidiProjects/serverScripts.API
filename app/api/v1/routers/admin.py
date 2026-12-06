@@ -226,6 +226,7 @@ def _client(row) -> ClientView:
     return ClientView(
         id=row.id,
         authentik_client_id=row.authentik_client_id,
+        authentik_application=row.authentik_application,
         name=row.name,
         slurm_account=row.slurm_account,
         client_class=row.client_class,

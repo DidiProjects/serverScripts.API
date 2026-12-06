@@ -160,6 +160,7 @@ class AuditRecord(BaseModel):
 class ClientView(BaseModel):
     id: uuid.UUID
     authentik_client_id: str
+    authentik_application: str | None
     name: str
     slurm_account: str
     client_class: str
@@ -177,6 +178,8 @@ class ClientRegistered(ClientView):
 
 class ClientCreate(BaseModel):
     authentik_client_id: str = Field(min_length=1, max_length=200)
+    # The slug of the service's application in authentik: its tokens' issuer.
+    authentik_application: str = Field(pattern=r"^[A-Za-z0-9_-]{1,100}$")
     name: str = Field(min_length=1, max_length=120)
     slurm_account: str = Field(pattern=r"^[a-z][a-z0-9_-]{1,39}$")
     client_class: Literal["normal", "fundo"] = "normal"
@@ -188,6 +191,7 @@ class ClientCreate(BaseModel):
 
 class ClientChange(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=120)
+    authentik_application: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,100}$")
     client_class: Literal["normal", "fundo"] | None = None
     weekly_hours: float | None = Field(default=None, gt=0, le=168)
     max_reservation_cpus: int | None = Field(default=None, gt=0, le=256)
