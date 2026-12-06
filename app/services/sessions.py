@@ -124,6 +124,8 @@ class SessionService:
         limits = await self.settings.all()
         if limits.get("server.paused"):
             raise ServerPaused("O servidor está pausado pelo administrador; tente mais tarde.")
+        if request.gpus:
+            raise LimitExceeded(gpus=[0, 0])
         cpus, hours = limits["session.cpus"], limits["session.hours"]
         node = await session_node(self.slurm)
         # Never more than the node has: a 16-core job on the 14-core node waited forever (2026-12-04).

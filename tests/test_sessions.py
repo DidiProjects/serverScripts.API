@@ -64,6 +64,16 @@ async def test_limits_are_the_admin_s(client, fakes, project):
     assert scheduled.json()["code"] == "invalid_request"
 
 
+async def test_a_person_s_session_gets_no_gpu_yet(client, fakes, project):
+    _, slurm = fakes
+    slurm.gpus["ide"] = 1
+    refused = await client.post("/v1/sessions", json=ask(gpus=1), headers=bearer(*ANA))
+    assert (refused.status_code, refused.json()["code"]) == (422, "limit_exceeded")
+    assert refused.json()["gpus"] == [0, 0]
+    assert slurm.jobs == {}
+    assert (await client.post("/v1/sessions", json=ask(gpus=0), headers=bearer(*ANA))).status_code == 201
+
+
 async def test_concurrent_sessions_per_person(client, fakes, db_sessions, project):
     for slug in ("um", "dois", "tres"):
         await add_project(db_sessions, slug)
