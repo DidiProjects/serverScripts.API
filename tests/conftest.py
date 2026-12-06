@@ -46,8 +46,7 @@ from tests.fakes.storage_gateway import FakeStorageGateway
 
 DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
 ISSUER = "https://auth.test/application/o/serverscripts/"
-SERVICES_ISSUER = "https://auth.test/application/o/serverscripts-services/"
-AUDIENCE_SERVICES = "serverscripts-services"
+APPLICATIONS = "https://auth.test/application/o/"
 AUDIENCE = "serverscripts"
 ADMIN_GROUP = "serverscripts:admin"
 USER_GROUP = "serverscripts:user"
@@ -261,7 +260,7 @@ def mailer(app) -> FakeMailer:
 @pytest.fixture
 def services(app) -> FakeKeyStore:
     """Service tokens checked against the test key; the services' callback secrets in memory."""
-    verifier = ServiceVerifier(SERVICES_ISSUER, AUDIENCE_SERVICES, key_for=lambda _token: KEY.public_key())
+    verifier = ServiceVerifier(APPLICATIONS, key_for=lambda _issuer, _token: KEY.public_key())
     app.dependency_overrides[get_service_verifier] = lambda: verifier
     secrets = FakeKeyStore()
     app.dependency_overrides[get_client_secrets] = lambda: secrets

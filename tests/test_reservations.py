@@ -9,8 +9,7 @@ import pytest
 from sqlalchemy import text
 
 from app.domain.availability import align_up
-from tests.conftest import ADMIN_GROUP, KEY, SERVICES_ISSUER, bearer
-from tests.conftest import AUDIENCE_SERVICES as AUDIENCE
+from tests.conftest import ADMIN_GROUP, APPLICATIONS, KEY, bearer
 
 ADMIN = {"username": "root", "groups": [ADMIN_GROUP], "mfa": True}
 ANA = ("ana", [])
@@ -19,15 +18,25 @@ ANA = ("ana", [])
 pytestmark = pytest.mark.usefixtures("services")
 
 
-def service(client_id="linkedinho", audience=AUDIENCE) -> dict[str, str]:
+def service(client_id="linkedinho", application=None, audience=None) -> dict[str, str]:
+    """A client-credentials token as authentik makes it: its application's issuer, aud = azp."""
     now = int(time.time())
-    claims = {"iss": SERVICES_ISSUER, "aud": audience, "azp": client_id, "iat": now, "exp": now + 3600}
+    claims = {
+        "iss": f"{APPLICATIONS}{application or client_id}/",
+        "aud": audience or client_id,
+        "azp": client_id,
+        "sub": "a1b2",
+        "scope": "openid",
+        "iat": now,
+        "exp": now + 3600,
+    }
     return {"Authorization": f"Bearer {jwt.encode(claims, KEY, algorithm='RS256')}"}
 
 
 async def register(client, **changes):
     body = {
         "authentik_client_id": "linkedinho",
+        "authentik_application": "linkedinho",
         "name": "linkedinho",
         "slurm_account": "svc-linkedinho",
         **changes,
@@ -101,12 +110,17 @@ async def test_limits_quota_and_conflicts(client, fakes, project, db_sessions):
 async def test_only_registered_active_services(client, fakes, project):
     start, end = period()
     body = {"start": start.isoformat(), "end": end.isoformat(), "cpus": 2}
-    assert (await client.post("/v1/reservations", json=body, headers=service("unknown"))).status_code == 403
-    assert (
-        await client.post("/v1/reservations", json=body, headers=service(audience="serverscripts"))
-    ).status_code == 401
-    assert (await client.post("/v1/reservations", json=body, headers=bearer(*ANA))).status_code == 401
+
+    async def status(headers):
+        return (await client.post("/v1/reservations", json=body, headers=headers)).status_code
+
+    assert await status(service("unknown")) == 401
+    assert await status(bearer(*ANA)) == 401
     registered = await register(client)
+    assert await status(service()) == 201
+    # Signed by another application of the same authentik, or meant for another audience.
+    assert await status(service(application="trem")) == 401
+    assert await status(service(audience="serverscripts")) == 401
     suspended = await client.put(
         f"/v1/admin/clients/{registered['id']}", json={"state": "suspended"}, headers=bearer(**ADMIN)
     )
@@ -114,11 +128,37 @@ async def test_only_registered_active_services(client, fakes, project):
     assert (await client.post("/v1/reservations", json=body, headers=service())).status_code == 403
 
 
+async def test_a_service_without_its_application_is_refused_until_the_admin_sets_it(
+    client, fakes, project, db_sessions
+):
+    registered = await register(client)
+    async with db_sessions() as db:
+        await db.execute(text("UPDATE clients SET authentik_application = NULL"))
+        await db.commit()
+    start, end = period()
+    body = {"start": start.isoformat(), "end": end.isoformat(), "cpus": 2}
+    assert (await client.post("/v1/reservations", json=body, headers=service())).status_code == 401
+
+    changed = await client.put(
+        f"/v1/admin/clients/{registered['id']}",
+        json={"authentik_application": "linkedinho"},
+        headers=bearer(**ADMIN),
+    )
+
+    assert changed.json()["authentik_application"] == "linkedinho"
+    assert (await client.post("/v1/reservations", json=body, headers=service())).status_code == 201
+
+
 async def test_the_admin_registers_and_changes_services(client, fakes, project, db_sessions):
     created = await register(client, weekly_hours=10)
     again = await client.post(
         "/v1/admin/clients",
-        json={"authentik_client_id": "linkedinho", "name": "x", "slurm_account": "svc-x"},
+        json={
+            "authentik_client_id": "linkedinho",
+            "authentik_application": "x",
+            "name": "x",
+            "slurm_account": "svc-x",
+        },
         headers=bearer(**ADMIN),
     )
     assert again.status_code == 409

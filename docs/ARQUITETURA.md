@@ -145,7 +145,7 @@ tests/
 |---|---|---|
 | Pessoa (portal) | token de acesso do authentik, `Authorization: Bearer`: o mesmo do trem.FRONT (provider `trem`), um login e um token para a trem.API e esta API | JWKS do provider `trem` (`AUTHENTIK_ISSUER`), `aud` = `SCRIPTS_AUDIENCE` (`trem` em produção); cada API decide pelos grupos do token |
 | Admin | o mesmo token, com o grupo `serverscripts:admin` e `amr` contendo `mfa` | idem |
-| Serviço externo | token de *client credentials* do authentik | JWKS do provedor de serviços, `aud` = `SCRIPTS_SERVICES_AUDIENCE` |
+| Serviço externo | token de *client credentials* do authentik, da aplicação própria do serviço | o `azp` acha o cliente cadastrado (sem ele, `401` sem buscar chave); o `iss` tem de ser exatamente a aplicação cadastrada para ele (`authentik_application`, sob o mesmo `/application/o/` do `AUTHENTIK_ISSUER`), assinado pelo JWKS dela, e `aud` = `azp`, como o authentik emite |
 | Ganchos do Slurm, camada de saída | `X-Internal-Signature` (HMAC-SHA256 do corpo com segredo próprio) | rotas `/internal/*`, só na rede interna |
 
 Tudo vira um `Principal` (`Person`, `ServiceClient` ou `Internal`), e as rotas pedem o que
@@ -384,7 +384,6 @@ Lista de códigos em docs/API.md, seção 7.
 | `DATABASE_URL` | `postgresql+asyncpg://scripts:…@scripts-db/scripts` | banco |
 | `AUTHENTIK_ISSUER` | `https://auth.didilv93.com/application/o/serverscripts/` | tokens das pessoas |
 | `SCRIPTS_AUDIENCE` | `serverscripts` | `aud` esperado; `trem` em produção (um token para as duas APIs, decisão de 2026-11-30; trocar por um provider próprio é só configuração) |
-| `SERVICES_ISSUER`, `SCRIPTS_SERVICES_AUDIENCE` | | tokens de serviços externos |
 | `AUTHENTIK_API_URL`, `AUTHENTIK_API_TOKEN_FILE` | | grupos dos projetos (só leitura) |
 | `ADMIN_GROUP` | `serverscripts:admin` | quem é admin |
 | `AUTHENTIK_UID_START_NUMBER`, `AUTHENTIK_GID_START_NUMBER` | `10000`, `20000` | iguais ao *uidStartNumber* e *gidStartNumber* do provedor LDAP do authentik |
