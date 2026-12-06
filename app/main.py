@@ -13,6 +13,7 @@ from app.api.v1.routers import (
     packages,
     projects,
     reservations,
+    services,
     sessions,
     uploads,
 )
@@ -49,6 +50,7 @@ def create_app() -> FastAPI:
     app.include_router(admin.router)
     app.include_router(reservations.router)
     app.include_router(llm.router)
+    app.include_router(services.router)
     app.include_router(slurm_hooks.router)
     app.include_router(keys.router)
     app.include_router(egress.router)

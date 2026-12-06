@@ -9,6 +9,7 @@ has the command to regenerate it when that Slurm changes.
 
 import json
 import re
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -166,11 +167,13 @@ async def test_every_call_and_body_is_in_slurmrestd_s_document():
         }
     )
     await client.submit(JOB, "ana")
+    await client.submit(replace(JOB, gpus=1), "scripts-svc")
     await client.get_job(7, "ana")
     await client.cancel(7, "ana")
     await client.list_jobs(since=datetime(2026, 12, 1, tzinfo=UTC))
     await client.reservations()
     await client.partition_size("ide")
+    await client.free_gpus("svc")
     await client.create_reservation("s-1", "ana", datetime(2026, 12, 2, tzinfo=UTC), 120, 4, "ide")
     await client.create_reservation(
         "llm-1", None, datetime(2026, 12, 2, tzinfo=UTC), 60, 8, "ide", account="svc"
@@ -223,7 +226,18 @@ READS = [
             "reservations[].core_count",
         ],
     ),
-    ("GET", "/slurm/v0.0.45/nodes/", ["nodes[].name", "nodes[].cpus", "nodes[].partitions"]),
+    (
+        "GET",
+        "/slurm/v0.0.45/nodes/",
+        [
+            "nodes[].name",
+            "nodes[].cpus",
+            "nodes[].partitions",
+            "nodes[].state",
+            "nodes[].gres",
+            "nodes[].gres_used",
+        ],
+    ),
     ("GET", "/slurmdb/v0.0.45/associations/", ["associations[].user"]),
     (
         "GET",

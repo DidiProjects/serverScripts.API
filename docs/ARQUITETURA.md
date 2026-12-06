@@ -62,6 +62,7 @@ app/
 │   │   │   ├── events.py        # /v1/events (SSE)
 │   │   │   ├── reservations.py  # /v1/reservations (serviços e admin)
 │   │   │   ├── llm.py           # /v1/llm/batches (serviços)
+│   │   │   ├── services.py      # /v1/services: sessões de serviço e o repasse (serviços)
 │   │   │   └── admin/           # /v1/admin/*: só metadados
 │   │   │       ├── server.py    # ocupação, saúde, drenar
 │   │   │       ├── queue.py     # fila completa, classe, +tempo, encerrar
@@ -241,6 +242,7 @@ ganchos aceleram; a reconciliação garante.
 | `close_projects` | 1 min | termina encerramentos de projeto que ficaram em `closing` (chave, depois arquivos) |
 | `sync_repos` | 5 min | reaplica no `git-gateway` os vínculos de `project_repos` que ele não tem (ou tem em outro modo) |
 | `follow_batches` | 30 s | lotes de IA pelo job: `running`, `preempted` (job voltou para a fila), tempo de IA somado entre execuções (passou de `max_ai_minutes`: cancela, `timed_out`), fim (`done` com todas as respostas) |
+| `follow_services` | 15 s | sessões de serviço pelo job: a previsão de início do Slurm enquanto espera na fila, `starting` quando roda, `running` quando a rota de saúde da imagem responde (sem resposta em 30 min: cancela, `failed`), `idle` sem chamada repassada pelos `idle_minutes` da imagem (cancela), fim do período (`period`); cada mudança vira o webhook `service.state_changed` |
 | `webhooks` | 30 s | `reservation.started` das reservas que começaram e entrega dos webhooks pendentes, assinados, com espera crescente |
 | `reconcile_projects` | 5 min | recoloca o grupo-espelho `exec-proj-<slug>` no authentik e a conta `proj-<slug>` no Slurm com exatamente os membros do banco |
 | `ingest_egress` | contínuo | consome os registros da camada de saída; alerta de volume (seção 9) |
@@ -398,6 +400,7 @@ Lista de códigos em docs/API.md, seção 7.
 | `INTERNAL_HMAC_KEY_FILE` | | ganchos do Slurm e camada de saída |
 | `CORS_ORIGINS` | `https://web.didilv93.com` | origem do shell (trem.FRONT) |
 | `EGRESS_ALERT_BYTES` | `52428800` | alerta de saída (50 MB) |
+| `SERVICE_SLURM_USER`, `SERVICE_NODE_HOST` | `scripts-svc`, `exec-node` | sessões de serviço: usuário dos jobs e nó do repasse |
 | `INTEGRATIONS_MODE` | `real` ou `fake` | dublês em desenvolvimento |
 | `LOG_LEVEL` | `INFO` | |
 
