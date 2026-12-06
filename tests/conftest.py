@@ -107,6 +107,8 @@ async def db_sessions(database) -> AsyncIterator[async_sessionmaker[AsyncSession
             "project_repos",
             "webhook_deliveries",
             "llm_batches",
+            "service_sessions",
+            "service_images",
             "reservations",
             "clients",
             "sessions",

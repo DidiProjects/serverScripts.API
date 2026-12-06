@@ -25,6 +25,7 @@ from app.api.v1.integrations import (
     get_job_activity,
     get_key_store,
     get_mailer,
+    get_service_relay,
     get_slurm,
     get_storage_gateway,
     get_webhook_sender,
@@ -38,6 +39,7 @@ from app.integrations.job_activity import JobActivity
 from app.integrations.jupyterhub.port import Hub
 from app.integrations.llm_files import BatchFiles
 from app.integrations.openbao.client import KeyStore
+from app.integrations.service_relay import ServiceRelay
 from app.integrations.slurm.port import Slurm
 from app.integrations.storage_gateway.port import StorageGateway
 from app.integrations.webhook_sender import Sender
@@ -52,6 +54,7 @@ from app.services.notifications import Notifier
 from app.services.project_close import ProjectClosing, close_projects
 from app.services.repos import sync_repos
 from app.services.retention import Retention
+from app.services.service_sessions import ServiceSessions
 from app.services.sessions import (
     build_session_service,
     end_warnings,
@@ -174,6 +177,15 @@ def follow_batches_task(slurm: Slurm, files: BatchFiles) -> Task:
     return Task("follow_batches", 30, run)
 
 
+def follow_services_task(slurm: Slurm, relay: ServiceRelay) -> Task:
+    async def run(db: AsyncSession) -> object:
+        service = ServiceSessions(db, slurm, relay, AuditService(db), get_settings().SERVICE_SLURM_USER)
+        return await service.follow()
+
+    # A service that answers is announced within this time; idleness is counted in minutes.
+    return Task("follow_services", 15, run)
+
+
 def webhooks_task(sender: Sender, secrets: KeyStore) -> Task:
     async def run(db: AsyncSession) -> object:
         await started_reservations(db, datetime.now(UTC))
@@ -210,6 +222,7 @@ async def main() -> None:
         retention_task(get_key_store(), get_storage_gateway(), authentik, get_slurm()),
         sync_repos_task(get_git_gateway()),
         follow_batches_task(get_slurm(), get_batch_files()),
+        follow_services_task(get_slurm(), get_service_relay()),
         webhooks_task(get_webhook_sender(), get_client_secrets()),
         start_scheduled_task(get_hub(), get_slurm()),
         end_warnings_task(get_hub(), get_slurm()),

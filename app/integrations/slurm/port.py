@@ -17,6 +17,7 @@ class JobSpec:
     working_directory: str
     standard_output: str
     environment: dict[str, str] = field(default_factory=dict)
+    gpus: int = 0
 
 
 @dataclass(frozen=True)
@@ -96,6 +97,11 @@ class Slurm(Protocol):
 
     async def partition_size(self, partition: str) -> NodeSize:
         """The cores and memory of the nodes in `partition`, as the operator identity."""
+        ...
+
+    async def free_gpus(self, partition: str) -> int:
+        """GPUs (GRES gpu) not allocated on the usable nodes of `partition`; 0 on a node without
+        any."""
         ...
 
     async def create_reservation(

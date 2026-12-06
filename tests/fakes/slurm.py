@@ -23,6 +23,8 @@ class FakeSlurm:
         self.reservation_list: list[Reservation] = []
         self.node_cpus: dict[str, int] = {"ide": 16, "ide-net": 16}
         self.memory_mb_per_cpu = 2457
+        # GPUs not allocated, by partition: none until a node has a card.
+        self.gpus: dict[str, int] = {}
         self.refuse_nodes = False
         # The memory per core each set_cpus sent, by job.
         self.job_memory_per_cpu: dict[int, int] = {}
@@ -83,6 +85,11 @@ class FakeSlurm:
             raise SlurmError("slurmrestd GET /nodes/ -> 500")
         cpus = self.node_cpus.get(partition, 0)
         return NodeSize(cpus=cpus, memory_mb=cpus * self.memory_mb_per_cpu)
+
+    async def free_gpus(self, partition: str) -> int:
+        if self.refuse_nodes:
+            raise SlurmError("slurmrestd GET /nodes/ -> 500")
+        return self.gpus.get(partition, 0)
 
     async def create_reservation(
         self,

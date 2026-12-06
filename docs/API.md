@@ -230,6 +230,9 @@ cabe na janela consultada. Limites: `session.cpus`, `session.hours`, `days` de 1
   (`internet_access`, que o projeto mostra aos membros como `internet`); a pessoa decide, sessão a
   sessão, se esta terá. Pedir internet num projeto sem a liberação: `422 internet_not_allowed`.
 
+- `gpus`: opcional, `0` por padrão. Por enquanto as sessões de pessoas não recebem GPU (só as de
+  serviço): qualquer valor acima de `0` é `422 limit_exceeded` com `gpus: [0, 0]`.
+
 - Não há campo de memória: cada núcleo traz `limits.memory_mb_per_cpu` (plano, decisão 12.22), e a
   resposta mostra o total em `memory_mb`. Esse valor e o teto de núcleos vêm do nó de sessões no
   Slurm (`NODE_MEMORY_MB / NODE_CPUS`): `limits.cpus` nunca passa dos núcleos do nó, e um pedido
@@ -315,9 +318,14 @@ Com `state = ready`: `open_url` (link do JupyterHub para "Voltar ao IDE"), `ends
 | `POST /v1/llm/batches` | `{ "items": [{ "id": "…", "prompt": "…" }], "max_ai_minutes": 30, "callback_url": "…" }`: até 5000 itens com ids únicos; `max_ai_minutes` até o `llm_minutes_per_batch` do serviço (padrão 60: `422 limit_exceeded`). Vira um job na partição `llm`, classe `fundo`, na conta do serviço, como o usuário de IA da plataforma (`LLM_SLURM_USER`); `201` com o lote em `queued` |
 | `GET /v1/llm/batches/{id}` | `state` (`queued`, `running`, `preempted`, `done`, `timed_out`, `cancelled`, `failed`), `items_done`, `ai_seconds_used` (somado entre as execuções), `preemptions`; só o próprio serviço (outro: `404`) |
 | `GET /v1/llm/batches/{id}/results` | `{ "items": [{ "id", "response" }] }`, as respostas que já existem (mesmo com o lote rodando) |
+| `POST /v1/services` | sessão de serviço (plano do INFRA, 5.10): `{ "service": "trem-ia", "minutes": 60 }`. O serviço tem as opções que o admin cadastrou (sem nenhuma: `404`); vale a primeira, por `preference`, cujas GPUs estão livres agora (as do Slurm menos as das sessões de serviço ainda na fila). Uma opção sem GPU sempre serve e espera na fila pelos núcleos; só opções com GPU e nenhuma livre: `503 platform_unavailable`. Minutos até o `max_minutes` da opção (`422 limit_exceeded`). Vira um job na partição `svc`, classe `normal`, na conta do serviço, como `SERVICE_SLURM_USER`, com os núcleos e GPUs da opção e os minutos como limite; `201` em `queued` |
+| `GET /v1/services/{id}` | `state` (`queued`, `starting`: o job roda e o serviço ainda não responde, `running`, `ended`), `end_reason` (`client`, `idle`, `period`, `failed`, `admin`); a opção escolhida (`service`, `digest`, `models`, `gpus`, `cpus`); em `queued`, `expected_start`, a previsão do Slurm para os recursos (num dia cheio, pode ser horas depois; `null` enquanto ele não estima). Só o próprio serviço (outro: `404`). A porta no nó não aparece |
+| `DELETE /v1/services/{id}` | encerra: cancela o job e devolve os núcleos; `204` |
+| `GET`, `POST`, `PUT`, `PATCH`, `DELETE /v1/services/{id}/http/{caminho}` | repassa ao serviço, com a query e o corpo (até 16 MB, senão `422`), sem `Authorization`, cookies nem `X-Forwarded-*`; a resposta volta em *streaming* (SSE inclusive). Só em `running` (`409 service_not_ready`); serviço sem resposta: `502 service_unreachable`. Cada chamada conta como atividade: sem chamadas pelos `idle_minutes` da imagem, a sessão é encerrada (`idle`) |
 
-Webhooks opcionais para serviços: `batch.finished` (para o `callback_url` do lote, ou o do serviço)
-e `reservation.started` (para o do serviço), só `https`. Corpo `{ "id", "event", "at", "data" }`,
+Webhooks opcionais para serviços: `batch.finished` (para o `callback_url` do lote, ou o do serviço),
+`reservation.started` e `service.state_changed` (`{ "service_id", "state", "reason", "at" }`, a cada
+mudança de estado de uma sessão de serviço), para o do serviço, só `https`. Corpo `{ "id", "event", "at", "data" }`,
 cabeçalhos `X-Event` e `X-Signature: sha256=<HMAC-SHA256 do corpo cru>` com o segredo do serviço,
 que o admin recebe uma vez ao cadastrá-lo (`callback_secret`) e o OpenBao guarda
 (`kv/clients/<id>`). Sem resposta 2xx, nova tentativa em 1, 2, 4… min (até 1 h), no máximo 8;
@@ -373,6 +381,8 @@ pertence a ele.
 | `reservation_conflict` | 409 | reserva de serviço colide |
 | `repo_unreachable` | 422 | o app da plataforma no GitHub não alcança o repositório |
 | `limit_exceeded` | 422 | núcleos ou duração fora dos limites |
+| `service_not_ready` | 409 | sessão de serviço ainda não responde ou já terminou (`state`) |
+| `service_unreachable` | 502 | o serviço da sessão não respondeu ao repasse |
 | `weekly_hours_exceeded` | 422 | passaria das horas agendadas na semana |
 | `too_many_sessions` | 422 | passaria do limite de sessões simultâneas |
 | `quota_exceeded` | 413 / 422 | cota de disco do projeto ou cota do serviço |
@@ -410,6 +420,7 @@ arquivo.
 | `PUT /admin/package-defaults/{runtime}` | `{ "packages": [...] }`: a lista padrão (`r`, `python`, `node`) de todo projeto sem lista própria; nomes validados como nas listas do projeto; auditada pela contagem (nomes como `data.table` parecem arquivo para a auditoria). A leitura é `GET /v1/package-defaults` |
 | `GET /admin/images` | as imagens dos IDEs que a plataforma roda (`IDE_IMAGES`, definido pelo Compose do INFRA com as mesmas tags) |
 | `GET /admin/clients`, `POST /admin/clients`, `PUT /admin/clients/{id}` | serviços externos: cadastro (`authentik_client_id`, nome, `slurm_account`), classe (`normal`, `fundo`), `weekly_hours`, `max_reservation_cpus`, `state` (`active`, `suspended`); auditado |
+| `GET`, `POST /admin/clients/{id}/service-images`, `DELETE /admin/service-images/{id}` | opções de um serviço que o cliente abre como sessão de serviço: `name` (o serviço), `preference` (1–9, a ordem em que são tentadas), `image_ref` (`ghcr.io/didiprojects/<nome>@sha256:<digest>`, só por digest), `models` (nomes em `/srv/exec/models`), `health_route`, `gpus` (0–8), `cpus`, `max_minutes`, `idle_minutes`. Uma opção ativa por serviço e `preference`: cadastrar outra aposenta a anterior. Apagar aposenta: não abre mais, as sessões abertas seguem; auditado. O `.sif` sai do `infra/service-image.sh` na VM |
 | `GET /admin/history` | o que pessoas e serviços rodaram, mais recente primeiro (até 200): sessões encerradas (`what: session`, com IDE e projeto), lotes de IA (`llm_batch`, com itens) e reservas de serviços (`reservation`); cada linha com `at`, `kind` (`person`, `service`), `who`, núcleos, memória, `duration` (ISO 8601) e estado. `kind`, `from` e `to` filtram |
 | `GET /admin/llm/batches` | lotes de IA, mais recentes primeiro: serviço, estado, itens, tempo de IA, interrupções (nunca itens nem respostas) |
 | `POST /admin/llm/batches/{id}/cancel` | cancela o job e encerra o lote como `cancelled`, com as respostas que já tem; auditado |
