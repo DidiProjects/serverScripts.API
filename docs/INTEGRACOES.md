@@ -273,3 +273,15 @@ Nenhum e-mail traz nome de arquivo.
 
 Os scripts dos ganchos ficam no serverScripts.INFRA (`deploy/config/slurm/`) e fazem uma única chamada
 `curl` com tempo limite de 2 s, para não atrasar o agendador se a API estiver fora.
+
+## 9. Sessões de serviço (`integrations/service_relay`)
+
+HTTP até o nó (`SERVICE_NODE_HOST`), na porta que a API reservou para a sessão (`21000-21999`). O
+host vem da configuração e a porta do banco: nada da requisição do serviço escolhe o destino, e o
+firewall do nó só deixa a `scripts-api` entrar nessa faixa (INFRA, ARQUITETURA 3.1).
+
+- `healthy(port, route)`: `GET` na rota de saúde da imagem, 5 s; `200` é pronto.
+- `send(...)`: repassa método, caminho, query e corpo, sem cabeçalhos de salto, `Authorization`,
+  cookies e `X-Forwarded-*` nos dois sentidos, e devolve a resposta em *streaming* (sem buffer).
+  Leitura até 300 s entre dois pedaços: um modelo pode pensar por minutos.
+- Dublê: `tests/fakes/service_relay.py`.
