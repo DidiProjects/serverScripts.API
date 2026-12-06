@@ -155,6 +155,7 @@ CREATE UNIQUE INDEX sessions_slurm_job ON sessions (slurm_job_id) WHERE slurm_jo
 CREATE TABLE clients (
     id                 UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     authentik_client_id TEXT UNIQUE NOT NULL,
+    authentik_application TEXT,                   -- slug: o iss dos tokens do serviço; sem ele, recusado
     name               TEXT NOT NULL,
     slurm_account      TEXT NOT NULL,
     class              TEXT NOT NULL DEFAULT 'normal' CHECK (class IN ('normal', 'fundo')),
