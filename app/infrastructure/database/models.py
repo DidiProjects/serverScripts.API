@@ -250,7 +250,9 @@ class ServiceImageRow(Base):
     digest: Mapped[str]
     models: Mapped[list[str]] = mapped_column(ARRAY(Text), server_default="{}")
     health_route: Mapped[str] = mapped_column(server_default="/health")
-    max_cpus: Mapped[int]
+    preference: Mapped[int] = mapped_column(server_default="1")
+    gpus: Mapped[int] = mapped_column(server_default="0")
+    cpus: Mapped[int]
     max_minutes: Mapped[int]
     idle_minutes: Mapped[int]
     state: Mapped[str] = mapped_column(server_default="active")
@@ -267,10 +269,12 @@ class ServiceSessionRow(Base):
     image_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("service_images.id"))
     state: Mapped[str]
     end_reason: Mapped[str | None]
+    gpus: Mapped[int] = mapped_column(server_default="0")
     cpus: Mapped[int]
     minutes: Mapped[int]
     port: Mapped[int]
     slurm_job_id: Mapped[int | None] = mapped_column(BigInteger)
+    expected_start_at: Mapped[datetime | None]
     created_at: Mapped[datetime] = mapped_column(server_default="now()")
     started_at: Mapped[datetime | None]
     ready_at: Mapped[datetime | None]

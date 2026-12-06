@@ -188,14 +188,17 @@ class ClientCreate(BaseModel):
 
 
 class ServiceImageCreate(BaseModel):
-    """An image a client may open as a service session (INFRA plan 5.10), pinned by digest: the VM
-    converts that digest with infra/service-image.sh."""
+    """One option of a service a client may open as a session (INFRA plan 5.10): an image pinned by
+    digest (the VM converts it with infra/service-image.sh), its models and the resources it needs.
+    Opening tries the options by `preference`; one with no GPUs always fits."""
 
     name: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,62}$")
+    preference: int = Field(default=1, ge=1, le=9)
     image_ref: str = Field(pattern=r"^ghcr\.io/didiprojects/[a-z0-9][a-z0-9._-]*@sha256:[0-9a-f]{64}$")
     models: list[str] = Field(default=[], max_length=8)
     health_route: str = Field(default="/health", pattern=r"^/[A-Za-z0-9/._-]{0,200}$")
-    max_cpus: int = Field(gt=0, le=256)
+    gpus: int = Field(default=0, ge=0, le=8)
+    cpus: int = Field(gt=0, le=256)
     max_minutes: int = Field(gt=0, le=720)
     idle_minutes: int = Field(gt=0, le=720)
 
@@ -215,7 +218,9 @@ class ServiceImageView(BaseModel):
     digest: str
     models: list[str]
     health_route: str
-    max_cpus: int
+    preference: int
+    gpus: int
+    cpus: int
     max_minutes: int
     idle_minutes: int
     state: str

@@ -1,6 +1,7 @@
-"""Service sessions (INFRA plan 5.10, roadmap 9): a registered service opens a session from an image
-the admin registered for it, follows it until it answers, talks to it only through the API's
-relay, and loses it when idle, at the end of its period or when it says it is done."""
+"""Service sessions (INFRA plan 5.10, roadmap 9): a registered service opens a session from an option
+the admin registered for it (the first whose GPUs are free, else the one on cores), follows it
+until it answers, talks to it only through the API's relay, and loses it when idle, at the end of
+its period or when it says it is done."""
 
 import json
 from datetime import UTC, datetime, timedelta
@@ -24,7 +25,7 @@ IMAGE = {
     "image_ref": f"ghcr.io/didiprojects/trem-ia@sha256:{DIGEST}",
     "models": ["modelo.gguf"],
     "health_route": "/health",
-    "max_cpus": 18,
+    "cpus": 18,
     "max_minutes": 120,
     "idle_minutes": 15,
 }
@@ -58,7 +59,7 @@ async def follow(db_sessions, slurm, relay, at):
 
 async def open_session(client, **body):
     reply = await client.post(
-        "/v1/services", json={"image": "trem-ia", "cpus": 18, "minutes": 60, **body}, headers=service()
+        "/v1/services", json={"service": "trem-ia", "minutes": 60, **body}, headers=service()
     )
     return reply
 
@@ -77,7 +78,8 @@ async def test_a_session_opens_as_a_normal_job_for_its_period(client, fakes, rel
     reply = await open_session(client)
     assert reply.status_code == 201, reply.text
     opened = reply.json()
-    assert (opened["state"], opened["image"], opened["digest"]) == ("queued", "trem-ia", DIGEST)
+    assert (opened["state"], opened["service"], opened["digest"]) == ("queued", "trem-ia", DIGEST)
+    assert (opened["models"], opened["gpus"], opened["cpus"]) == (["modelo.gguf"], 0, 18)
     assert "port" not in opened
     [(_, (spec, user, _))] = slurm.jobs.items()
     assert (spec.partition, spec.qos, spec.account, spec.cpus, spec.time_limit_minutes, user) == (
@@ -92,21 +94,20 @@ async def test_a_session_opens_as_a_normal_job_for_its_period(client, fakes, rel
         "SERVICE_ID": opened["id"],
         "SERVICE_IMAGE": DIGEST,
         "SERVICE_PORT": "21000",
+        "SERVICE_GPUS": "0",
         "SERVICE_MODELS": "modelo.gguf",
     }
-    assert spec.standard_output == "/dev/null"
-    assert (await open_session(client, cpus=1)).status_code == 201
+    assert (spec.gpus, spec.standard_output) == (0, "/dev/null")
+    assert (await open_session(client)).status_code == 201
     ports = sorted(spec.environment["SERVICE_PORT"] for spec, _, _ in slurm.jobs.values())
     assert ports == ["21000", "21001"]
 
 
 async def test_only_what_the_admin_registered_opens(client, fakes, relay):
     await registered(client)
-    assert (await open_session(client, image="outra")).status_code == 404
-    assert (await open_session(client, digest="cd" * 32)).status_code == 404
-    too_big = await open_session(client, cpus=19)
-    assert too_big.status_code == 422 and too_big.json()["code"] == "limit_exceeded"
-    assert (await open_session(client, minutes=121)).json()["code"] == "limit_exceeded"
+    assert (await open_session(client, service="outra")).status_code == 404
+    too_long = await open_session(client, minutes=121)
+    assert too_long.status_code == 422 and too_long.json()["code"] == "limit_exceeded"
 
 
 async def test_the_admin_registers_only_pinned_images_of_the_platform(client, fakes, relay):
@@ -135,6 +136,90 @@ async def test_a_retired_image_no_longer_opens(client, fakes, relay):
         await client.delete(f"/v1/admin/service-images/{image['id']}", headers=bearer(**ADMIN))
     ).status_code == 204
     assert (await open_session(client)).status_code == 404
+
+
+GPU = {
+    **IMAGE,
+    "preference": 1,
+    "image_ref": f"ghcr.io/didiprojects/trem-ia-gpu@sha256:{'cd' * 32}",
+    "models": ["grande.gguf"],
+    "gpus": 1,
+    "cpus": 4,
+}
+
+
+async def add_option(client, client_id, option):
+    url = f"/v1/admin/clients/{client_id}/service-images"
+    reply = await client.post(url, json=option, headers=bearer(**ADMIN))
+    assert reply.status_code == 201, reply.text
+
+
+async def test_the_gpu_option_when_its_gpu_is_free_else_the_one_on_cores(client, fakes, relay):
+    _, slurm = fakes
+    client_id = await registered(client, preference=2)
+    await add_option(client, client_id, GPU)
+
+    # No GPU on the node today: the session goes on cores, with the model for cores.
+    on_cores = (await open_session(client)).json()
+    assert (on_cores["gpus"], on_cores["cpus"], on_cores["digest"], on_cores["models"]) == (
+        0,
+        18,
+        DIGEST,
+        ["modelo.gguf"],
+    )
+
+    slurm.gpus["svc"] = 1
+    on_gpu = (await open_session(client)).json()
+    assert (on_gpu["gpus"], on_gpu["cpus"], on_gpu["models"]) == (1, 4, ["grande.gguf"])
+    spec = slurm.jobs[max(slurm.jobs)][0]
+    assert (spec.gpus, spec.cpus, spec.environment["SERVICE_GPUS"]) == (1, 4, "1")
+
+    # Slurm still counts that GPU free while its job waits: the next one goes on cores.
+    assert (await open_session(client)).json()["gpus"] == 0
+
+    # Slurm not answering about its nodes is no GPU, not a failure.
+    slurm.refuse_nodes = True
+    assert (await open_session(client)).json()["gpus"] == 0
+
+
+async def test_a_service_only_on_gpus_without_a_free_one_is_unavailable(client, fakes, relay):
+    found = await register(client, callback_url=HOOK)
+    await add_option(client, found["id"], GPU)
+    reply = await open_session(client)
+    assert (reply.status_code, reply.json()["code"]) == (503, "platform_unavailable")
+
+
+async def test_a_new_version_of_an_option_retires_the_one_it_replaces(client, fakes, relay):
+    client_id = await registered(client)
+    newer = "ef" * 32
+    await add_option(
+        client, client_id, {**IMAGE, "image_ref": f"ghcr.io/didiprojects/trem-ia@sha256:{newer}"}
+    )
+    images = (
+        await client.get(f"/v1/admin/clients/{client_id}/service-images", headers=bearer(**ADMIN))
+    ).json()
+    assert sorted((image["digest"], image["state"]) for image in images) == sorted(
+        [(DIGEST, "retired"), (newer, "active")]
+    )
+    assert (await open_session(client)).json()["digest"] == newer
+
+
+async def test_a_session_waiting_for_cores_tells_when_slurm_expects_it(client, fakes, relay, db_sessions):
+    _, slurm = fakes
+    await registered(client)
+    opened = (await open_session(client)).json()
+    assert opened["expected_start"] is None
+    [job_id] = slurm.jobs
+    expected = datetime(2026, 12, 7, 14, 30, tzinfo=UTC)
+    slurm.set_state(job_id, "PENDING", start_time=expected)
+    await follow(db_sessions, slurm, relay, datetime.now(UTC))
+    waiting = (await client.get(f"/v1/services/{opened['id']}", headers=service())).json()
+    assert (waiting["state"], datetime.fromisoformat(waiting["expected_start"])) == ("queued", expected)
+    slurm.set_state(job_id, "RUNNING", start_time=expected)
+    await follow(db_sessions, slurm, relay, expected)
+    assert (await client.get(f"/v1/services/{opened['id']}", headers=service())).json()[
+        "expected_start"
+    ] is None
 
 
 async def test_a_session_runs_answers_and_is_relayed_only_when_ready(client, fakes, relay, db_sessions):

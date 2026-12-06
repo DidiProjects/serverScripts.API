@@ -1,6 +1,9 @@
 """Service sessions (INFRA plan 5.10, roadmap 9): a registered service opens a session from an image
 the admin registered for it, and talks to it only through this API.
 
+- A service has options in order of preference, each with the GPUs and cores it needs. Opening
+  takes the first whose GPUs are free now; an option with no GPUs always fits and waits in the
+  queue for its cores, with Slurm's expected start told to the client.
 - Opening submits one job to partition `svc`, class `normal`, as the services' Slurm user under
   the client's account, with the period asked as its time limit. The port comes from the node's
   services range; the database keeps it unique among sessions not ended.
@@ -14,7 +17,7 @@ The relay goes to the node and the port stored for the session, never anywhere a
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select, text, update
+from sqlalchemy import func, select, text, update
 
 from app.core.errors import LimitExceeded, NotFound, PlatformUnavailable, ServiceNotReady, ServiceUnreachable
 from app.core.logging import get_logger
@@ -44,27 +47,35 @@ class ServiceSessions:
         self.slurm_user = slurm_user
 
     async def open(
-        self, client: ClientRow, image_name: str, digest: str | None, cpus: int, minutes: int
+        self, client: ClientRow, service: str, minutes: int
     ) -> tuple[ServiceSessionRow, ServiceImageRow]:
-        query = select(ServiceImageRow).where(
-            ServiceImageRow.client_id == client.id,
-            ServiceImageRow.name == image_name,
-            ServiceImageRow.state == "active",
+        options = list(
+            await self.db.scalars(
+                select(ServiceImageRow)
+                .where(
+                    ServiceImageRow.client_id == client.id,
+                    ServiceImageRow.name == service,
+                    ServiceImageRow.state == "active",
+                )
+                .order_by(ServiceImageRow.preference)
+            )
         )
-        if digest:
-            query = query.where(ServiceImageRow.digest == digest)
-        image = await self.db.scalar(query.order_by(ServiceImageRow.created_at.desc()).limit(1))
+        if not options:
+            raise NotFound("Serviço não cadastrado para este cliente.")
+        client_id, account = client.id, client.slurm_account
+
+        # Ports and GPUs are chosen under one lock: two openings never count the same GPU free.
+        await self.db.execute(text("SELECT pg_advisory_xact_lock(hashtext('service_sessions.port'))"))
+        free_gpus = await self._free_gpus() if any(option.gpus for option in options) else 0
+        image = next((option for option in options if option.gpus <= free_gpus), None)
         if image is None:
-            raise NotFound("Imagem não cadastrada para este serviço.")
-        if not 1 <= cpus <= image.max_cpus:
-            raise LimitExceeded(cpus=[1, image.max_cpus])
+            raise PlatformUnavailable("Nenhuma opção deste serviço tem recurso livre agora.")
         if not 1 <= minutes <= image.max_minutes:
             raise LimitExceeded(minutes=[1, image.max_minutes])
-        client_id, account = client.id, client.slurm_account
         image_id, image_digest, models = image.id, image.digest, list(image.models)
+        gpus, cpus = image.gpus, image.cpus
 
-        # One port per open session: chosen under a lock, held by the unique index as well.
-        await self.db.execute(text("SELECT pg_advisory_xact_lock(hashtext('service_sessions.port'))"))
+        # One port per open session; the unique index holds it as well.
         used = set(
             await self.db.scalars(select(ServiceSessionRow.port).where(ServiceSessionRow.state != "ended"))
         )
@@ -72,7 +83,13 @@ class ServiceSessions:
         if port is None:
             raise PlatformUnavailable("Não há porta livre para mais sessões de serviço agora.")
         row = ServiceSessionRow(
-            client_id=client_id, image_id=image_id, state="queued", cpus=cpus, minutes=minutes, port=port
+            client_id=client_id,
+            image_id=image_id,
+            state="queued",
+            gpus=gpus,
+            cpus=cpus,
+            minutes=minutes,
+            port=port,
         )
         self.db.add(row)
         await self.db.flush()
@@ -81,6 +98,7 @@ class ServiceSessions:
             "SERVICE_ID": str(session_id),
             "SERVICE_IMAGE": image_digest,
             "SERVICE_PORT": str(port),
+            "SERVICE_GPUS": str(gpus),
         }
         if models:
             environment["SERVICE_MODELS"] = " ".join(models)
@@ -91,6 +109,7 @@ class ServiceSessions:
             qos="normal",
             account=account,
             cpus=cpus,
+            gpus=gpus,
             time_limit_minutes=minutes,
             working_directory="/tmp",  # noqa: S108  (the job's cwd on the node)
             # What a service prints may carry what it was asked: the platform keeps none of it.
@@ -111,10 +130,25 @@ class ServiceSessions:
             "service.opened",
             target_kind="service_session",
             target_ref=str(session_id),
-            details={"image": image_digest, "cpus": cpus, "minutes": minutes},
+            details={"image": image_digest, "gpus": gpus, "cpus": cpus, "minutes": minutes},
         )
         await self.db.commit()
         return await self.get(client, session_id)
+
+    async def _free_gpus(self) -> int:
+        """GPUs Slurm has free, less those our own sessions still wait for (Slurm counts a job's
+        GPUs only once it runs). A node Slurm cannot tell about has none on offer."""
+        try:
+            free = await self.slurm.free_gpus("svc")
+        except SlurmError as error:
+            log.warning("free gpus not read", extra={"error_type": type(error).__name__})
+            return 0
+        waiting = await self.db.scalar(
+            select(func.coalesce(func.sum(ServiceSessionRow.gpus), 0)).where(
+                ServiceSessionRow.state == "queued"
+            )
+        )
+        return max(free - int(waiting or 0), 0)
 
     async def get(
         self, client: ClientRow, session_id: uuid.UUID
@@ -208,6 +242,13 @@ class ServiceSessions:
             await self._end(session, reason, now, cancel=False)
             return True
         if job.state == "PENDING":
+            # When Slurm expects to start it: a full day can hold it for hours.
+            if job.start_time != session.expected_start_at:
+                await self.db.execute(
+                    update(ServiceSessionRow)
+                    .where(ServiceSessionRow.id == session.id)
+                    .values(expected_start_at=job.start_time)
+                )
             return False
         if session.state == "queued":
             await self._set(session, now, state="starting", started_at=job.start_time or now)
@@ -272,6 +313,18 @@ class AdminServiceImages:
         if await self.db.scalar(select(ClientRow.id).where(ClientRow.id == client_id)) is None:
             raise NotFound()
         digest = values["image_ref"].rsplit("@sha256:", 1)[1]
+        # A new version of an option takes its place; sessions running on the old one keep it.
+        replaced = await self.db.scalar(
+            update(ServiceImageRow)
+            .where(
+                ServiceImageRow.client_id == client_id,
+                ServiceImageRow.name == values["name"],
+                ServiceImageRow.preference == values["preference"],
+                ServiceImageRow.state == "active",
+            )
+            .values(state="retired")
+            .returning(ServiceImageRow.digest)
+        )
         row = ServiceImageRow(client_id=client_id, digest=digest, **values)
         self.db.add(row)
         await self.db.flush()
@@ -281,7 +334,13 @@ class AdminServiceImages:
             "service.image_registered",
             target_kind="client",
             target_ref=str(client_id),
-            details={"image": digest, "models": len(values.get("models") or [])},
+            details={
+                "image": digest,
+                "replaced": replaced,
+                "gpus": values["gpus"],
+                "cpus": values["cpus"],
+                "models": len(values.get("models") or []),
+            },
         )
         await self.db.commit()
         return await self.db.scalar(select(ServiceImageRow).where(ServiceImageRow.id == image_id))

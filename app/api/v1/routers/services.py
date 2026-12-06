@@ -29,20 +29,24 @@ METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"]
 
 
 class OpenRequest(BaseModel):
-    image: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,62}$")
-    digest: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
-    cpus: int = Field(gt=0, le=256)
+    service: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,62}$")
     minutes: int = Field(gt=0, le=720)
 
 
 class ServiceSession(BaseModel):
+    """`models`, `gpus` and `cpus` are the option the platform chose; `expected_start` is Slurm's
+    estimate while the session waits for its resources."""
+
     id: uuid.UUID
-    image: str
+    service: str
     digest: str
+    models: list[str]
     state: str
     end_reason: str | None
+    gpus: int
     cpus: int
     minutes: int
+    expected_start: datetime | None
     created_at: datetime
     started_at: datetime | None
     ready_at: datetime | None
@@ -65,12 +69,15 @@ def view(found) -> ServiceSession:
     session, image = found
     return ServiceSession(
         id=session.id,
-        image=image.name,
+        service=image.name,
         digest=image.digest,
+        models=list(image.models),
         state=session.state,
         end_reason=session.end_reason,
+        gpus=session.gpus,
         cpus=session.cpus,
         minutes=session.minutes,
+        expected_start=session.expected_start_at if session.state == "queued" else None,
         created_at=session.created_at,
         started_at=session.started_at,
         ready_at=session.ready_at,
@@ -80,7 +87,7 @@ def view(found) -> ServiceSession:
 
 @router.post("", status_code=201)
 async def open_session(body: OpenRequest, client: CurrentClient, service: Service) -> ServiceSession:
-    return view(await service.open(client, body.image, body.digest, body.cpus, body.minutes))
+    return view(await service.open(client, body.service, body.minutes))
 
 
 @router.get("/{session_id}")
