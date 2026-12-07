@@ -46,6 +46,19 @@ async def test_registering_gives_the_secret_once(client, fakes, project, service
     assert plain.status_code == 422
 
 
+async def test_the_admin_changes_the_webhook_address(client, fakes, project, services, db_sessions):
+    created = await register(client)
+    url = "https://svc.example.org/internal/events"
+    changed = await client.put(f"/v1/admin/clients/{created['id']}", json={"callback_url": url}, headers=bearer(**ADMIN))
+    assert changed.status_code == 200 and changed.json()["callback_url"] == url
+    # The audit keeps that it changed, not the address: a URL looks like a path to its check.
+    async with db_sessions() as db:
+        details = await db.scalar(
+            text("SELECT details FROM audit_events WHERE action = 'client.changed' ORDER BY at DESC LIMIT 1")
+        )
+    assert details == {"callback_url_changed": True}
+
+
 async def test_a_finished_batch_is_announced_signed(client, fakes, project, files, services, db_sessions):
     _, slurm = fakes
     created = await register(client, callback_url="https://svc.example.org/hooks")
