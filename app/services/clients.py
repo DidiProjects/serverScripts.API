@@ -58,6 +58,11 @@ class AdminClients:
                 details["weekly_hours"] = float(details["weekly_hours"])
             if "name" in values:
                 details["relabeled"] = True
+            # A URL looks like a path to the audit's check, which refused it and failed the whole
+            # change with a 500 (2026-12-07): only that it changed is kept.
+            if "callback_url" in details:
+                del details["callback_url"]
+                details["callback_url_changed"] = True
             await self.audit.record(
                 await self._actor(admin),
                 "client.changed",
