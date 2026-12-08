@@ -23,7 +23,7 @@ DIGEST = "ab" * 32
 IMAGE = {
     "name": "trem-ia",
     "image_ref": f"ghcr.io/didiprojects/trem-ia@sha256:{DIGEST}",
-    "models": ["modelo.gguf"],
+    "model": "modelo.gguf",
     "health_route": "/health",
     "cpus": 18,
     "max_minutes": 120,
@@ -116,7 +116,7 @@ async def test_the_admin_registers_only_pinned_images_of_the_platform(client, fa
     for bad in (
         {"image_ref": "ghcr.io/didiprojects/trem-ia:latest"},
         {"image_ref": f"docker.io/library/trem-ia@sha256:{DIGEST}"},
-        {"models": ["../segredos/chave"]},
+        {"model": "../segredos/chave"},
         {"health_route": "http://outro/health"},
     ):
         assert (await client.post(url, json={**IMAGE, **bad}, headers=bearer(**ADMIN))).status_code == 422, (
@@ -140,9 +140,8 @@ async def test_a_retired_image_no_longer_opens(client, fakes, relay):
 
 GPU = {
     **IMAGE,
-    "preference": 1,
     "image_ref": f"ghcr.io/didiprojects/trem-ia-gpu@sha256:{'cd' * 32}",
-    "models": ["grande.gguf"],
+    "model": "grande.gguf",
     "gpus": 1,
     "cpus": 4,
 }
@@ -152,12 +151,25 @@ async def add_option(client, client_id, option):
     url = f"/v1/admin/clients/{client_id}/service-images"
     reply = await client.post(url, json=option, headers=bearer(**ADMIN))
     assert reply.status_code == 201, reply.text
+    return reply.json()
+
+
+async def options(client, client_id) -> list[dict]:
+    url = f"/v1/admin/clients/{client_id}/service-images"
+    return (await client.get(url, headers=bearer(**ADMIN))).json()
+
+
+async def order(client, client_id, ids, name="trem-ia"):
+    url = f"/v1/admin/clients/{client_id}/services/{name}/order"
+    return await client.put(url, json={"ids": ids}, headers=bearer(**ADMIN))
 
 
 async def test_the_gpu_option_when_its_gpu_is_free_else_the_one_on_cores(client, fakes, relay):
     _, slurm = fakes
-    client_id = await registered(client, preference=2)
-    await add_option(client, client_id, GPU)
+    client_id = await registered(client)
+    [on_cores_option] = await options(client, client_id)
+    gpu_option = await add_option(client, client_id, GPU)
+    assert (await order(client, client_id, [gpu_option["id"], on_cores_option["id"]])).status_code == 204
 
     # No GPU on the node today: the session goes on cores, with the model for cores.
     on_cores = (await open_session(client)).json()
@@ -189,19 +201,53 @@ async def test_a_service_only_on_gpus_without_a_free_one_is_unavailable(client, 
     assert (reply.status_code, reply.json()["code"]) == (503, "platform_unavailable")
 
 
-async def test_a_new_version_of_an_option_retires_the_one_it_replaces(client, fakes, relay):
+async def test_a_new_option_goes_last_and_the_admin_orders_them(client, fakes, relay):
     client_id = await registered(client)
     newer = "ef" * 32
-    await add_option(
+    added = await add_option(
         client, client_id, {**IMAGE, "image_ref": f"ghcr.io/didiprojects/trem-ia@sha256:{newer}"}
     )
-    images = (
-        await client.get(f"/v1/admin/clients/{client_id}/service-images", headers=bearer(**ADMIN))
-    ).json()
-    assert sorted((image["digest"], image["state"]) for image in images) == sorted(
-        [(DIGEST, "retired"), (newer, "active")]
-    )
+    first, second = await options(client, client_id)
+    assert (first["digest"], second["digest"], second["preference"]) == (DIGEST, newer, 2)
+    assert (await open_session(client)).json()["digest"] == DIGEST
+
+    assert (await order(client, client_id, [added["id"], first["id"]])).status_code == 204
+    assert [option["digest"] for option in await options(client, client_id)] == [newer, DIGEST]
     assert (await open_session(client)).json()["digest"] == newer
+
+    # The order names every active option once, of that service.
+    assert (await order(client, client_id, [added["id"]])).status_code == 422
+    assert (await order(client, client_id, [added["id"], added["id"]])).status_code == 422
+    assert (await order(client, client_id, [added["id"]], name="outra")).status_code == 404
+
+
+async def test_a_retired_option_leaves_the_list_and_the_order(client, fakes, relay):
+    client_id = await registered(client)
+    added = await add_option(client, client_id, {**IMAGE, "cpus": 4})
+    first, _ = await options(client, client_id)
+    await client.delete(f"/v1/admin/service-images/{first['id']}", headers=bearer(**ADMIN))
+    assert [option["id"] for option in await options(client, client_id)] == [added["id"]]
+    assert (await order(client, client_id, [added["id"]])).status_code == 204
+    assert (await open_session(client)).json()["cpus"] == 4
+
+
+async def test_the_admin_changes_an_option_in_place(client, fakes, relay):
+    _, slurm = fakes
+    client_id = await registered(client)
+    [option] = await options(client, client_id)
+    url = f"/v1/admin/service-images/{option['id']}"
+    reply = await client.patch(url, json={"cpus": 6, "model": "outro.gguf"}, headers=bearer(**ADMIN))
+    assert reply.status_code == 200, reply.text
+    assert (reply.json()["cpus"], reply.json()["model"], reply.json()["digest"]) == (6, "outro.gguf", DIGEST)
+    opened = (await open_session(client)).json()
+    assert (opened["cpus"], opened["models"]) == (6, ["outro.gguf"])
+    assert slurm.jobs[max(slurm.jobs)][0].environment["SERVICE_MODELS"] == "outro.gguf"
+
+    cleared = await client.patch(url, json={"model": None}, headers=bearer(**ADMIN))
+    assert cleared.json()["model"] is None
+    bad = await client.patch(url, json={"model": "../x"}, headers=bearer(**ADMIN))
+    assert bad.status_code == 422
+    assert (await client.patch(url, json={"cpus": 2}, headers=bearer(*ANA))).status_code == 403
 
 
 async def test_a_session_waiting_for_cores_tells_when_slurm_expects_it(client, fakes, relay, db_sessions):
@@ -405,3 +451,68 @@ async def test_the_relay_goes_only_to_its_node_and_keeps_credentials():
         assert "authorization" not in request.headers and "cookie" not in request.headers
         assert "x-forwarded-for" not in request.headers
         assert request.headers["content-type"] == "application/json"
+
+
+async def test_the_admin_sees_service_sessions_in_the_queue_the_server_and_the_history(
+    client, fakes, relay, db_sessions
+):
+    _, slurm = fakes
+    await registered(client)
+    session_id = (await open_session(client)).json()["id"]
+    slurm.set_state(max(slurm.jobs), "PENDING", start_time=datetime.now(UTC) + timedelta(hours=1))
+    await follow(db_sessions, slurm, relay, datetime.now(UTC))
+
+    [queued] = (await client.get("/v1/admin/queue", headers=bearer(**ADMIN))).json()["services"]
+    assert (queued["id"], queued["service"], queued["state"], queued["cpus"]) == (
+        session_id,
+        "trem-ia",
+        "queued",
+        18,
+    )
+    assert queued["expected_start"] is not None
+    server = (await client.get("/v1/admin/server", headers=bearer(**ADMIN))).json()
+    assert server["services_by_state"] == {"queued": 1}
+
+    end = await client.post(f"/v1/admin/service-sessions/{session_id}/end", headers=bearer(**ADMIN))
+    assert end.status_code == 204
+    assert (await client.get("/v1/admin/queue", headers=bearer(**ADMIN))).json()["services"] == []
+    assert (await hooks(db_sessions))[-1]["reason"] == "admin"
+
+    [line] = (
+        await client.get("/v1/admin/history", params={"kind": "service"}, headers=bearer(**ADMIN))
+    ).json()
+    assert (line["id"], line["what"], line["service"], line["end_reason"]) == (
+        session_id,
+        "service_session",
+        "trem-ia",
+        "admin",
+    )
+    assert (
+        await client.post(f"/v1/admin/service-sessions/{session_id}/end", headers=bearer(*ANA))
+    ).status_code == 403
+
+
+async def test_the_admin_is_told_live_when_a_service_session_moves(client, fakes, relay, db_sessions):
+    _, slurm = fakes
+    await registered(client)
+
+    async def told() -> list[str]:
+        async with db_sessions() as db:
+            rows = await db.execute(
+                text(
+                    "SELECT payload->>'what' FROM events_outbox "
+                    "WHERE type = 'admin.queue_changed' ORDER BY id"
+                )
+            )
+            return [row[0] for row in rows]
+
+    await open_session(client)
+    assert await told() == ["service_sessions"]
+    # An idle-clock touch is not news; a state change is.
+    async with db_sessions() as db:
+        await db.execute(text("UPDATE service_sessions SET last_activity_at = now()"))
+        await db.commit()
+    assert await told() == ["service_sessions"]
+    slurm.set_state(max(slurm.jobs), "RUNNING")
+    await follow(db_sessions, slurm, relay, datetime.now(UTC))
+    assert await told() == ["service_sessions", "service_sessions"]

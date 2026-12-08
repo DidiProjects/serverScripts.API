@@ -1,7 +1,6 @@
 """/v1/admin/* answers: metadata only, never a file's name, path or content (CLAUDE.md;
 tests/security/test_admin_schemas.py walks them)."""
 
-import re
 import uuid
 from datetime import datetime, timedelta
 from typing import Any, Literal
@@ -32,6 +31,7 @@ class Server(BaseModel):
     by_class: list[ClassUse]
     reservations_today: list[Hold]
     sessions_by_state: dict[str, int]
+    services_by_state: dict[str, int]
 
 
 class QueueEntry(BaseModel):
@@ -49,8 +49,25 @@ class QueueEntry(BaseModel):
     slurm_job_id: int | None
 
 
+class ServiceQueueEntry(BaseModel):
+    """A service session not ended: the service that asked, the option it got and its job."""
+
+    id: uuid.UUID
+    client: str
+    service: str
+    state: str
+    gpus: int
+    cpus: int
+    minutes: int
+    expected_start: datetime | None
+    started_at: datetime | None
+    ends_at: datetime | None
+    slurm_job_id: int | None
+
+
 class AdminQueue(BaseModel):
     sessions: list[QueueEntry]
+    services: list[ServiceQueueEntry]
     reservations: list[Hold]
 
 
@@ -190,28 +207,45 @@ class ClientCreate(BaseModel):
     callback_url: str | None = Field(default=None, pattern=r"^https://[^\s]{4,500}$")
 
 
+MODEL = r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+IMAGE_REF = r"^ghcr\.io/didiprojects/[a-z0-9][a-z0-9._-]*@sha256:[0-9a-f]{64}$"
+HEALTH_ROUTE = r"^/[A-Za-z0-9/._-]{0,200}$"
+
+
 class ServiceImageCreate(BaseModel):
     """One option of a service a client may open as a session (INFRA plan 5.10): an image pinned by
-    digest (the VM converts it with infra/service-image.sh), its models and the resources it needs.
-    Opening tries the options by `preference`; one with no GPUs always fits."""
+    digest (the VM converts it with infra/service-image.sh), the model it serves and the resources
+    it needs. A new option goes last in its service's order; one with no GPUs always fits."""
 
     name: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,62}$")
-    preference: int = Field(default=1, ge=1, le=9)
-    image_ref: str = Field(pattern=r"^ghcr\.io/didiprojects/[a-z0-9][a-z0-9._-]*@sha256:[0-9a-f]{64}$")
-    models: list[str] = Field(default=[], max_length=8)
-    health_route: str = Field(default="/health", pattern=r"^/[A-Za-z0-9/._-]{0,200}$")
+    image_ref: str = Field(pattern=IMAGE_REF)
+    # A file in /srv/exec/models, bound at /models/<name> and told to the image as MODEL_FILE: a
+    # plain name, never a way out of that folder.
+    model: str | None = Field(default=None, pattern=MODEL)
+    health_route: str = Field(default="/health", pattern=HEALTH_ROUTE)
     gpus: int = Field(default=0, ge=0, le=8)
     cpus: int = Field(gt=0, le=256)
     max_minutes: int = Field(gt=0, le=720)
     idle_minutes: int = Field(gt=0, le=720)
 
-    @field_validator("models")
-    @classmethod
-    def model_names(cls, models: list[str]) -> list[str]:
-        # The node binds /srv/exec/models/<name>: a plain name, never a way out of that folder.
-        if any(not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", model) for model in models):
-            raise ValueError("model names are plain file names")
-        return models
+
+class ServiceImageChange(BaseModel):
+    """Only what is sent changes; `model: null` takes the model away. Sessions already open keep
+    the image and resources they started with."""
+
+    image_ref: str | None = Field(default=None, pattern=IMAGE_REF)
+    model: str | None = Field(default=None, pattern=MODEL)
+    health_route: str | None = Field(default=None, pattern=HEALTH_ROUTE)
+    gpus: int | None = Field(default=None, ge=0, le=8)
+    cpus: int | None = Field(default=None, gt=0, le=256)
+    max_minutes: int | None = Field(default=None, gt=0, le=720)
+    idle_minutes: int | None = Field(default=None, gt=0, le=720)
+
+
+class ServiceOrder(BaseModel):
+    """Every active option of the service, by id, in the order they are tried."""
+
+    ids: list[uuid.UUID] = Field(min_length=1, max_length=50)
 
 
 class ServiceImageView(BaseModel):
@@ -219,14 +253,13 @@ class ServiceImageView(BaseModel):
     name: str
     image_ref: str
     digest: str
-    models: list[str]
+    model: str | None
     health_route: str
     preference: int
     gpus: int
     cpus: int
     max_minutes: int
     idle_minutes: int
-    state: str
     created_at: datetime
 
 
@@ -255,15 +288,18 @@ class AdminBatch(BaseModel):
 
 
 class HistoryEntry(BaseModel):
-    """One line of the admin's history: a person's session, or a service's AI batch or reservation.
-    Metadata only. `id` is the session's, batch's or reservation's (a batch is cancelled by it)."""
+    """One line of the admin's history: a person's session, or a service's session, AI batch or
+    reservation. Metadata only. `id` is the session's, batch's or reservation's (a batch is
+    cancelled by it)."""
 
     id: uuid.UUID
     at: datetime
     kind: Literal["person", "service"]
     who: str
-    what: Literal["session", "llm_batch", "reservation"]
+    what: Literal["session", "service_session", "llm_batch", "reservation"]
     ide: str | None = None
+    service: str | None = None
+    gpus: int | None = None
     project: str | None = None
     cpus: int | None = None
     memory_mb: int | None = None
