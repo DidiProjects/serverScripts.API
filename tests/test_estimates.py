@@ -105,8 +105,10 @@ async def test_the_session_s_life_by_e_mail(client, fakes, project, mailer, prep
     assert "dplyr (r)" in mailer.sent[0][2] and "o tempo pedido acabou" in mailer.sent[2][2]
     assert all(page and page.startswith("<!doctype html>") for page in mailer.html)
     async with db_sessions() as db:
-        kinds = (await db.execute(text("SELECT type FROM events_outbox ORDER BY id"))).scalars().all()
-    assert kinds == ["session.ready", "session.ended"]
+        kinds = (
+            await db.execute(text("SELECT type FROM events_outbox WHERE NOT audience ? 'admin' ORDER BY id"))
+        ).scalars()
+    assert list(kinds) == ["session.ready", "session.ended"]
 
     # Ending it yourself: an event, no e-mail.
     again = (await client.post("/v1/sessions", json=ASK, headers=bearer(*ANA))).json()

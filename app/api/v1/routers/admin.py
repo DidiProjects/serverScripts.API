@@ -13,6 +13,7 @@ from app.api.v1.integrations import (
     get_client_secrets,
     get_hub,
     get_mailer,
+    get_service_relay,
     get_slurm,
     get_storage_gateway,
 )
@@ -39,8 +40,10 @@ from app.domain.schemas.admin import (
     IdeImage,
     ProjectChange,
     Server,
+    ServiceImageChange,
     ServiceImageCreate,
     ServiceImageView,
+    ServiceOrder,
     SettingsView,
 )
 from app.domain.schemas.packages import PackageLists, PackageListUpdate, Runtime
@@ -49,6 +52,7 @@ from app.integrations.jupyterhub.port import Hub
 from app.integrations.llm_files import BatchFiles
 from app.integrations.mail.port import Mailer
 from app.integrations.openbao.client import KeyStore
+from app.integrations.service_relay import ServiceRelay
 from app.integrations.slurm.port import Slurm
 from app.integrations.storage_gateway.port import StorageGateway
 from app.repositories.clients import ClientRepository
@@ -56,6 +60,7 @@ from app.repositories.history import HistoryRepository
 from app.repositories.packages import PackageListRepository
 from app.repositories.people import PeopleRepository
 from app.repositories.projects import ProjectRepository
+from app.repositories.service_sessions import ServiceSessionRepository
 from app.services.admin import AdminService
 from app.services.admin_projects import AdminProjects
 from app.services.audit import Actor, AuditService
@@ -63,7 +68,7 @@ from app.services.clients import AdminClients
 from app.services.egress import EgressService
 from app.services.history import HistoryService, Kind
 from app.services.llm_batches import LlmBatches
-from app.services.service_sessions import AdminServiceImages
+from app.services.service_sessions import AdminServiceImages, ServiceSessions
 from app.services.sessions import build_session_service
 
 router = APIRouter(prefix="/v1/admin", tags=["admin"])
@@ -271,25 +276,76 @@ async def _admin_actor(db, admin) -> Actor:
     return Actor("admin", row.id if row else None)
 
 
+def _option(row) -> ServiceImageView:
+    return ServiceImageView(
+        id=row.id,
+        name=row.name,
+        image_ref=row.image_ref,
+        digest=row.digest,
+        model=row.models[0] if row.models else None,
+        health_route=row.health_route,
+        preference=row.preference,
+        gpus=row.gpus,
+        cpus=row.cpus,
+        max_minutes=row.max_minutes,
+        idle_minutes=row.idle_minutes,
+        created_at=row.created_at,
+    )
+
+
 @router.get("/clients/{client_id}/service-images")
 async def client_service_images(client_id: uuid.UUID, admin: Admin, images: Images) -> list[ServiceImageView]:
-    return [
-        ServiceImageView.model_validate(row, from_attributes=True) for row in await images.list(client_id)
-    ]
+    """The active options, by service and in the order they are tried."""
+    return [_option(row) for row in await images.list(client_id)]
 
 
 @router.post("/clients/{client_id}/service-images", status_code=201)
 async def register_service_image(
     client_id: uuid.UUID, body: ServiceImageCreate, admin: Admin, db: Db, images: Images
 ) -> ServiceImageView:
-    row = await images.register(await _admin_actor(db, admin), client_id, body.model_dump())
-    return ServiceImageView.model_validate(row, from_attributes=True)
+    """A new option goes last in its service's order."""
+    return _option(await images.register(await _admin_actor(db, admin), client_id, body.model_dump()))
+
+
+@router.patch("/service-images/{image_id}")
+async def change_service_image(
+    image_id: uuid.UUID, body: ServiceImageChange, admin: Admin, db: Db, images: Images
+) -> ServiceImageView:
+    return _option(
+        await images.change(await _admin_actor(db, admin), image_id, body.model_dump(exclude_unset=True))
+    )
+
+
+@router.put("/clients/{client_id}/services/{name}/order", status_code=204)
+async def order_service_images(
+    client_id: uuid.UUID, name: str, body: ServiceOrder, admin: Admin, db: Db, images: Images
+) -> None:
+    await images.reorder(await _admin_actor(db, admin), client_id, name, body.ids)
 
 
 @router.delete("/service-images/{image_id}", status_code=204)
 async def retire_service_image(image_id: uuid.UUID, admin: Admin, db: Db, images: Images) -> None:
     """Retired, the image can no longer be opened; sessions running keep it until they end."""
     await images.retire(await _admin_actor(db, admin), image_id)
+
+
+def service_sessions(
+    db: Db,
+    slurm: Annotated[Slurm, Depends(get_slurm)],
+    relay: Annotated[ServiceRelay, Depends(get_service_relay)],
+) -> ServiceSessions:
+    return ServiceSessions(db, slurm, relay, AuditService(db), get_settings().SERVICE_SLURM_USER)
+
+
+@router.post("/service-sessions/{session_id}/end", status_code=204)
+async def end_service_session(
+    session_id: uuid.UUID,
+    admin: Admin,
+    db: Db,
+    sessions: Annotated[ServiceSessions, Depends(service_sessions)],
+) -> None:
+    """The job is cancelled and the service is told the admin ended it."""
+    await sessions.end_by_admin(await _admin_actor(db, admin), session_id)
 
 
 def admin_batches(
@@ -305,7 +361,7 @@ Batches = Annotated[LlmBatches, Depends(admin_batches)]
 
 
 def history_service(db: Db) -> HistoryService:
-    return HistoryService(HistoryRepository(db))
+    return HistoryService(HistoryRepository(db), ServiceSessionRepository(db))
 
 
 @router.get("/history")

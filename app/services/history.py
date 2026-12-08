@@ -6,6 +6,7 @@ from typing import Literal
 
 from app.domain.schemas.admin import HistoryEntry
 from app.repositories.history import LIMIT, HistoryRepository
+from app.repositories.service_sessions import ServiceSessionRepository
 
 Kind = Literal["all", "person", "service"]
 
@@ -15,8 +16,9 @@ def _span(start: datetime | None, end: datetime | None) -> timedelta | None:
 
 
 class HistoryService:
-    def __init__(self, history: HistoryRepository) -> None:
+    def __init__(self, history: HistoryRepository, services: ServiceSessionRepository) -> None:
         self.history = history
+        self.services = services
 
     async def entries(self, kind: Kind, since: datetime | None, until: datetime | None) -> list[HistoryEntry]:
         found: list[HistoryEntry] = []
@@ -39,6 +41,22 @@ class HistoryService:
                     )
                 )
         if kind in ("all", "service"):
+            for session, image, client in await self.services.ended(since, until):
+                found.append(
+                    HistoryEntry(
+                        id=session.id,
+                        at=session.started_at or session.created_at,
+                        kind="service",
+                        who=client,
+                        what="service_session",
+                        service=image.name,
+                        gpus=session.gpus,
+                        cpus=session.cpus,
+                        duration=_span(session.started_at, session.ended_at),
+                        state=session.state,
+                        end_reason=session.end_reason,
+                    )
+                )
             for batch, service in await self.history.batches(since, until):
                 found.append(
                     HistoryEntry(
