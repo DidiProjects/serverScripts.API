@@ -19,7 +19,14 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func, select, text, update
 
-from app.core.errors import LimitExceeded, NotFound, PlatformUnavailable, ServiceNotReady, ServiceUnreachable
+from app.core.errors import (
+    InvalidRequest,
+    LimitExceeded,
+    NotFound,
+    PlatformUnavailable,
+    ServiceNotReady,
+    ServiceUnreachable,
+)
 from app.core.logging import get_logger
 from app.infrastructure.database.models import ClientRow, ServiceImageRow, ServiceSessionRow
 from app.integrations.service_relay import RelayFailed, RelayReply, ServiceRelay
@@ -176,6 +183,23 @@ class ServiceSessions:
         )
         await self.db.commit()
 
+    async def end_by_admin(self, actor: Actor, session_id: uuid.UUID) -> None:
+        """The admin takes the cores back: the job is cancelled and the service told (`admin`)."""
+        session = await self.db.scalar(
+            select(ServiceSessionRow)
+            .where(ServiceSessionRow.id == session_id)
+            .execution_options(populate_existing=True)
+        )
+        if session is None:
+            raise NotFound()
+        if session.state == "ended":
+            return
+        await self._end(session, "admin", datetime.now(UTC), cancel=True)
+        await self.audit.record(
+            actor, "service.ended", target_kind="service_session", target_ref=str(session_id)
+        )
+        await self.db.commit()
+
     async def forward(
         self,
         client: ClientRow,
@@ -294,7 +318,9 @@ class ServiceSessions:
 
 
 class AdminServiceImages:
-    """The admin registers which images a client may open, pinned by digest, and retires them."""
+    """The admin registers which images a client may open, pinned by digest, orders them, changes
+    them and retires them. Only active options are listed: a retired one stays for the sessions
+    that ran on it."""
 
     def __init__(self, db, audit: AuditService) -> None:
         self.db = db
@@ -304,28 +330,28 @@ class AdminServiceImages:
         return list(
             await self.db.scalars(
                 select(ServiceImageRow)
-                .where(ServiceImageRow.client_id == client_id)
-                .order_by(ServiceImageRow.name, ServiceImageRow.created_at.desc())
+                .where(ServiceImageRow.client_id == client_id, ServiceImageRow.state == "active")
+                .order_by(ServiceImageRow.name, ServiceImageRow.preference)
             )
         )
 
     async def register(self, actor: Actor, client_id: uuid.UUID, values: dict) -> ServiceImageRow:
         if await self.db.scalar(select(ClientRow.id).where(ClientRow.id == client_id)) is None:
             raise NotFound()
+        values = dict(values)
+        model = values.pop("model", None)
         digest = values["image_ref"].rsplit("@sha256:", 1)[1]
-        # A new version of an option takes its place; sessions running on the old one keep it.
-        replaced = await self.db.scalar(
-            update(ServiceImageRow)
-            .where(
+        # A new option goes last: the admin moves it up if it should be tried first.
+        last = await self.db.scalar(
+            select(func.coalesce(func.max(ServiceImageRow.preference), 0)).where(
                 ServiceImageRow.client_id == client_id,
                 ServiceImageRow.name == values["name"],
-                ServiceImageRow.preference == values["preference"],
                 ServiceImageRow.state == "active",
             )
-            .values(state="retired")
-            .returning(ServiceImageRow.digest)
         )
-        row = ServiceImageRow(client_id=client_id, digest=digest, **values)
+        row = ServiceImageRow(
+            client_id=client_id, digest=digest, models=[model] if model else [], preference=last + 1, **values
+        )
         self.db.add(row)
         await self.db.flush()
         image_id = row.id
@@ -334,16 +360,66 @@ class AdminServiceImages:
             "service.image_registered",
             target_kind="client",
             target_ref=str(client_id),
-            details={
-                "image": digest,
-                "replaced": replaced,
-                "gpus": values["gpus"],
-                "cpus": values["cpus"],
-                "models": len(values.get("models") or []),
-            },
+            details={"image": digest, "gpus": values["gpus"], "cpus": values["cpus"]},
         )
         await self.db.commit()
-        return await self.db.scalar(select(ServiceImageRow).where(ServiceImageRow.id == image_id))
+        return await self._get(image_id)
+
+    async def change(self, actor: Actor, image_id: uuid.UUID, values: dict) -> ServiceImageRow:
+        image = await self._get(image_id)
+        if image.state == "retired":
+            raise NotFound()
+        values = dict(values)
+        if "model" in values:
+            model = values.pop("model")
+            values["models"] = [model] if model else []
+        if values.get("image_ref"):
+            values["digest"] = values["image_ref"].rsplit("@sha256:", 1)[1]
+        values = {key: value for key, value in values.items() if value is not None or key == "models"}
+        if values:
+            client_id = image.client_id
+            await self.db.execute(
+                update(ServiceImageRow).where(ServiceImageRow.id == image_id).values(**values)
+            )
+            await self.audit.record(
+                actor,
+                "service.image_changed",
+                target_kind="client",
+                target_ref=str(client_id),
+                details={key: value for key, value in values.items() if key in ("digest", "gpus", "cpus")},
+            )
+            await self.db.commit()
+        return await self._get(image_id)
+
+    async def reorder(self, actor: Actor, client_id: uuid.UUID, name: str, ids: list[uuid.UUID]) -> None:
+        """`ids` are every active option of the service, in the order they are tried."""
+        active = set(
+            await self.db.scalars(
+                select(ServiceImageRow.id).where(
+                    ServiceImageRow.client_id == client_id,
+                    ServiceImageRow.name == name,
+                    ServiceImageRow.state == "active",
+                )
+            )
+        )
+        if not active:
+            raise NotFound()
+        if len(ids) != len(set(ids)) or set(ids) != active:
+            raise InvalidRequest("A ordem precisa ter cada opção ativa do serviço uma vez.")
+        # Two steps: the unique (service, preference) index never sees two options in one place.
+        await self.db.execute(
+            update(ServiceImageRow)
+            .where(ServiceImageRow.id.in_(ids))
+            .values(preference=ServiceImageRow.preference + 1000)
+        )
+        for place, image_id in enumerate(ids, start=1):
+            await self.db.execute(
+                update(ServiceImageRow).where(ServiceImageRow.id == image_id).values(preference=place)
+            )
+        await self.audit.record(
+            actor, "service.options_reordered", target_kind="client", target_ref=str(client_id)
+        )
+        await self.db.commit()
 
     async def retire(self, actor: Actor, image_id: uuid.UUID) -> None:
         image = await self.db.scalar(select(ServiceImageRow).where(ServiceImageRow.id == image_id))
@@ -363,3 +439,13 @@ class AdminServiceImages:
             details={"image": digest},
         )
         await self.db.commit()
+
+    async def _get(self, image_id: uuid.UUID) -> ServiceImageRow:
+        image = await self.db.scalar(
+            select(ServiceImageRow)
+            .where(ServiceImageRow.id == image_id)
+            .execution_options(populate_existing=True)
+        )
+        if image is None:
+            raise NotFound()
+        return image

@@ -8,9 +8,19 @@ from datetime import UTC, datetime, timedelta
 from app.core.errors import InvalidRequest, NotFound, PlatformUnavailable
 from app.core.logging import get_logger
 from app.core.principal import Person
-from app.domain.schemas.admin import AdminQueue, ClassLimit, ClassUse, Hold, NodeView, QueueEntry, Server
+from app.domain.schemas.admin import (
+    AdminQueue,
+    ClassLimit,
+    ClassUse,
+    Hold,
+    NodeView,
+    QueueEntry,
+    Server,
+    ServiceQueueEntry,
+)
 from app.domain.settings import EDITABLE, InvalidSetting, merged
 from app.integrations.slurm.port import SlurmError
+from app.repositories.service_sessions import ServiceSessionRepository
 from app.services.audit import Actor
 from app.services.availability import HOLDING, SESSION_PARTITION
 from app.services.node import session_node
@@ -27,6 +37,7 @@ class AdminService:
         self.sessions = sessions
         self.slurm = sessions.slurm
         self.settings = sessions.settings
+        self.services = ServiceSessionRepository(sessions.sessions.db)
 
     async def actor(self, admin: Person) -> Actor:
         row = await self.sessions.people.by_username(admin.username)
@@ -62,6 +73,7 @@ class AdminService:
                 if r.end > now and r.start < day_end
             ],
             sessions_by_state=dict(states),
+            services_by_state=await self.services.by_state(),
         )
 
     async def queue(self, now: datetime | None = None) -> AdminQueue:
@@ -87,8 +99,27 @@ class AdminService:
                     slurm_job_id=session.slurm_job_id,
                 )
             )
+        services = [
+            ServiceQueueEntry(
+                id=session.id,
+                client=client,
+                service=image.name,
+                state=session.state,
+                gpus=session.gpus,
+                cpus=session.cpus,
+                minutes=session.minutes,
+                expected_start=session.expected_start_at if session.state == "queued" else None,
+                started_at=session.started_at,
+                ends_at=session.started_at + timedelta(minutes=session.minutes)
+                if session.started_at
+                else None,
+                slurm_job_id=session.slurm_job_id,
+            )
+            for session, image, client in await self.services.open()
+        ]
         return AdminQueue(
             sessions=entries,
+            services=services,
             reservations=[Hold(start=r.start, end=r.end, cpus=r.cpus) for r in reservations if r.end > now],
         )
 

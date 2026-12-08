@@ -63,6 +63,24 @@ async def test_the_server_and_the_queue(client, fakes, project):
     assert [r["cpus"] for r in queue["reservations"]] == [4]
 
 
+async def test_the_admin_is_told_live_when_a_session_moves(client, fakes, project, db_sessions):
+    async def told() -> list[str]:
+        async with db_sessions() as db:
+            rows = await db.execute(
+                text("SELECT payload->>'what' FROM events_outbox WHERE type = 'admin.queue_changed'")
+            )
+            return [row[0] for row in rows]
+
+    await running_session(client, fakes)
+    # Asked, running and ready: each state the admin's queue shows, and its end time.
+    assert set(await told()) == {"sessions"} and len(await told()) >= 3
+    async with db_sessions() as db:
+        audience = await db.scalar(
+            text("SELECT audience FROM events_outbox WHERE type = 'admin.queue_changed' LIMIT 1")
+        )
+    assert audience == {"admin": True}
+
+
 async def test_pausing_drains_and_refuses_new_sessions(client, fakes, project, db_sessions):
     _, slurm = fakes
     try:
