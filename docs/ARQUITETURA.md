@@ -39,6 +39,12 @@ vez de duplicar trabalho.
 `NOTIFY scripts_events, '<json>'`; cada réplica da API escuta (`LISTEN`) e entrega aos streams SSE
 abertos (seção 7). Sem Redis nem fila externa.
 
+Uma exceção grava o evento no próprio banco: `admin.queue_changed`, que mantém as telas do admin
+ao vivo, sai de *triggers* em `sessions`, `service_sessions`, `reservations` e `llm_batches`
+(migração 0022). Essas linhas mudam em muitos lugares (rotas e rodadas do worker), e um ponto
+esquecido deixaria uma tela parada até o F5; o trigger grava em `events_outbox` e chama
+`pg_notify` como o `Notifier`, na mesma transação.
+
 ---
 
 ## 3. Camadas e diretórios
